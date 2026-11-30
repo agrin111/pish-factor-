@@ -271,6 +271,49 @@ function getMockStore(): MockStore {
           existingSkus.add(sku);
           storeChanged = true;
         }
+
+        // دستهٔ کالاها در فایل ذخیره‌سازی همیشه به شناسهٔ معتبر همان فایل اشاره کند.
+        // در ذخیره‌سازی‌های قدیمی، شناسهٔ دستهٔ کالاهای کاتالوگ (یا فیلد categoryId)
+        // وجود نداشت و کالاها در انتخاب‌گر زیر «بدون دسته» می‌افتادند.
+        const categoryIdByName = new Map<string, string>();
+        const uniqueCategories: Row[] = [];
+        for (const category of merged.productCategory) {
+          const name = String(category.name ?? '').trim();
+          if (!name) {
+            uniqueCategories.push(category);
+            continue;
+          }
+          if (categoryIdByName.has(name)) {
+            storeChanged = true;
+            continue;
+          }
+          categoryIdByName.set(name, String(category.id));
+          uniqueCategories.push(category);
+        }
+        if (uniqueCategories.length !== merged.productCategory.length) {
+          merged.productCategory = uniqueCategories;
+        }
+
+        const categoryNameBySku = new Map<string, string>();
+        for (const product of defaults.product) {
+          const category = defaults.productCategory.find((row) => row.id === product.categoryId);
+          if (category) categoryNameBySku.set(String(product.sku), String(category.name));
+        }
+        const validCategoryIds = new Set(merged.productCategory.map((row) => String(row.id)));
+        for (const product of merged.product) {
+          const currentId = product.categoryId ? String(product.categoryId) : '';
+          // دستهٔ معتبر و موجود را دست نمی‌زنیم (ویرایش کاربر حفظ می‌شود)؛
+          // فقط کالاهای بدون دسته یا با شناسهٔ ناموجود ترمیم می‌شوند.
+          if (currentId && validCategoryIds.has(currentId)) continue;
+          const categoryName = categoryNameBySku.get(String(product.sku));
+          if (!categoryName) continue;
+          const categoryId = categoryIdByName.get(categoryName);
+          if (!categoryId) continue;
+          if (product.categoryId !== categoryId) {
+            product.categoryId = categoryId;
+            storeChanged = true;
+          }
+        }
         global.__mockPrismaStore = merged;
         if (storeChanged) persistMockStore(merged);
       } catch {
