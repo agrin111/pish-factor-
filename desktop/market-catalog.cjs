@@ -17,6 +17,26 @@ function newId(prefix) {
   return `${prefix}_${randomBytes(12).toString('hex')}`;
 }
 
+/** کلید مقایسهٔ کد کالا (حذف فاصله و یکسان‌سازی حروف لاتین) */
+function skuKey(value) {
+  return String(value ?? '')
+    .trim()
+    .toUpperCase();
+}
+
+/**
+ * کلید مقایسهٔ نام کالا: یکسان‌سازی ی/ک عربی، حذف نیم‌فاصله و فاصله‌های اضافه
+ * تا کالاهایی که نامشان با نسخهٔ کاتالوگ کمی متفاوت ذخیره شده هم پیدا شوند.
+ */
+function nameKey(value) {
+  return String(value ?? '')
+    .replace(/[\u064A\u0649]/g, '\u06CC')
+    .replace(/\u0643/g, '\u06A9')
+    .replace(/[\u200C\u200D\u200E\u200F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * @param {import('pg').Client} client اتصال باز به دیتابیس برنامه
  * @param {string} catalogFile مسیر فایل کاتالوگ
@@ -56,35 +76,67 @@ async function ensureMarketCatalog(client, catalogFile, log = () => {}) {
   );
   const categoryIdByName = new Map(categoryRows.map((row) => [row.name, row.id]));
 
-  // ۲) کالاهای کاتالوگی که بدون دسته ذخیره شده‌اند ترمیم می‌شوند.
-  // در نصب‌های قدیمی‌تر (پیش از افزودن دسته‌بندی) یا درج ناقص، ردیف با categoryId
-  // خالی باقی می‌ماند و کالا در انتخاب‌گر زیر «بدون دسته» می‌افتد.
-  let repaired = 0;
-  const { rows: missingRows } = await client.query(
-    `SELECT count(*)::int AS count FROM "Product" WHERE sku LIKE 'MK-%' AND "categoryId" IS NULL`,
-  );
-  if ((missingRows[0]?.count ?? 0) > 0) {
-    const itemsWithCategory = items.filter((item) => categoryIdByName.has(item.category));
-    for (let start = 0; start < itemsWithCategory.length; start += CHUNK_SIZE) {
-      const chunk = itemsWithCategory.slice(start, start + CHUNK_SIZE);
-      const placeholders = chunk.map(
-        (_item, index) => `($${index * 2 + 1}::text, $${index * 2 + 2}::text)`,
-      );
-      const params = chunk.flatMap((item) => [
-        String(item.sku),
-        categoryIdByName.get(item.category),
-      ]);
-      const result = await client.query(
-        `UPDATE "Product" AS p
-            SET "categoryId" = v.category_id, "updatedAt" = now()
-           FROM (VALUES ${placeholders.join(', ')}) AS v(sku, category_id)
-          WHERE p.sku = v.sku AND p."categoryId" IS NULL`,
-        params,
-      );
-      repaired += result.rowCount ?? 0;
-    }
-    if (repaired > 0) log(`✓ ${repaired} کالای کاتالوگ که بدون دسته بود ترمیم شد.`);
+  // ۲) هر کالایی که بدون دسته است یا به دستهٔ ناموجود اشاره می‌کند به دستهٔ خودش
+  // وصل می‌شود. ابتدا با کد کالا و اگر کد در کاتالوگ نبود با نام کالا تطبیق داده
+  // می‌شود؛ کالاهایی که دستهٔ معتبر دارند (ویرایش دستی کاربر) دست نمی‌خورند.
+  const categoryBySku = new Map();
+  const categoryByName = new Map();
+  for (const item of items) {
+    const categoryId = categoryIdByName.get(item.category);
+    if (!categoryId) continue;
+    categoryBySku.set(skuKey(item.sku), categoryId);
+    categoryByName.set(nameKey(item.name), categoryId);
   }
+
+  const { rows: orphanRows } = await client.query(
+    `SELECT p.id, p.sku, p.name
+       FROM "Product" p
+      WHERE p."categoryId" IS NULL
+         OR NOT EXISTS (SELECT 1 FROM "ProductCategory" c WHERE c.id = p."categoryId")`,
+  );
+
+  let repaired = 0;
+  const unmatched = [];
+  const targets = [];
+  for (const row of orphanRows) {
+    const categoryId =
+      categoryBySku.get(skuKey(row.sku)) ?? categoryByName.get(nameKey(row.name));
+    if (categoryId) targets.push([row.id, categoryId]);
+    else if (unmatched.length < 5) unmatched.push(`${row.sku} — ${row.name}`);
+  }
+
+  for (let start = 0; start < targets.length; start += CHUNK_SIZE) {
+    const chunk = targets.slice(start, start + CHUNK_SIZE);
+    const placeholders = chunk.map(
+      (_pair, index) => `($${index * 2 + 1}::text, $${index * 2 + 2}::text)`,
+    );
+    const params = chunk.flatMap(([id, categoryId]) => [id, categoryId]);
+    const result = await client.query(
+      `UPDATE "Product" AS p
+          SET "categoryId" = v.category_id, "updatedAt" = now()
+         FROM (VALUES ${placeholders.join(', ')}) AS v(id, category_id)
+        WHERE p.id = v.id`,
+      params,
+    );
+    repaired += result.rowCount ?? 0;
+  }
+
+  if (repaired > 0) log(`✓ ${repaired} کالا به دستهٔ خودش متصل شد.`);
+  if (unmatched.length > 0) {
+    log(
+      `هشدار: ${orphanRows.length - repaired} کالا بدون دسته ماند ` +
+        `(کد یا نامشان در کاتالوگ نیست): ${unmatched.join(' | ')}`,
+    );
+  }
+
+  const { rows: statsRows } = await client.query(
+    `SELECT (SELECT count(*)::int FROM "Product") AS products,
+            (SELECT count(*)::int FROM "ProductCategory") AS categories`,
+  );
+  log(
+    `دسته‌بندی: ${statsRows[0]?.categories ?? 0} دسته، ${statsRows[0]?.products ?? 0} کالا، ` +
+      `${orphanRows.length - repaired} کالا بدون دسته`,
+  );
 
   // ۳) اگر همه کالاهای کاتالوگ از قبل هستند، کاری لازم نیست
   const { rows: countRows } = await client.query(
@@ -93,7 +145,7 @@ async function ensureMarketCatalog(client, catalogFile, log = () => {}) {
   const existing = countRows[0]?.count ?? 0;
   if (existing >= items.length) {
     log(`کاتالوگ بازار از قبل کامل است (${existing} قلم)`);
-    return { inserted: 0, total: items.length, repaired };
+    return { inserted: 0, total: items.length, repaired, uncategorized: orphanRows.length - repaired };
   }
 
   // ۴) درج دسته‌ای کالاها (هر ردیف ۸ پارامتر)
@@ -132,7 +184,7 @@ async function ensureMarketCatalog(client, catalogFile, log = () => {}) {
   }
 
   log(`✓ ${inserted} قلم کالای بازار به کاتالوگ اضافه شد (${items.length} قلم کل).`);
-  return { inserted, total: items.length, repaired };
+  return { inserted, total: items.length, repaired, uncategorized: orphanRows.length - repaired };
 }
 
 module.exports = { ensureMarketCatalog };

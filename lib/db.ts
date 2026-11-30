@@ -232,6 +232,23 @@ function persistMockStore(store: MockStore): void {
   }
 }
 
+/** کلید مقایسهٔ کد کالا (حذف فاصله و یکسان‌سازی حروف لاتین) */
+function productSkuKey(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toUpperCase();
+}
+
+/** کلید مقایسهٔ نام کالا: یکسان‌سازی ی/ک عربی، حذف نیم‌فاصله و فاصله‌های اضافه */
+function productNameKey(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[\u064A\u0649]/g, '\u06CC')
+    .replace(/\u0643/g, '\u06A9')
+    .replace(/[\u200C\u200D\u200E\u200F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function getMockStore(): MockStore {
   if (!global.__mockPrismaStore) {
     const defaults = createInitialMockStore();
@@ -294,10 +311,13 @@ function getMockStore(): MockStore {
           merged.productCategory = uniqueCategories;
         }
 
-        const categoryNameBySku = new Map<string, string>();
+        const categoryNameByKey = new Map<string, string>();
         for (const product of defaults.product) {
           const category = defaults.productCategory.find((row) => row.id === product.categoryId);
-          if (category) categoryNameBySku.set(String(product.sku), String(category.name));
+          if (!category) continue;
+          const name = String(category.name);
+          categoryNameByKey.set(`sku:${productSkuKey(product.sku)}`, name);
+          categoryNameByKey.set(`name:${productNameKey(product.name)}`, name);
         }
         const validCategoryIds = new Set(merged.productCategory.map((row) => String(row.id)));
         for (const product of merged.product) {
@@ -305,7 +325,9 @@ function getMockStore(): MockStore {
           // دستهٔ معتبر و موجود را دست نمی‌زنیم (ویرایش کاربر حفظ می‌شود)؛
           // فقط کالاهای بدون دسته یا با شناسهٔ ناموجود ترمیم می‌شوند.
           if (currentId && validCategoryIds.has(currentId)) continue;
-          const categoryName = categoryNameBySku.get(String(product.sku));
+          const categoryName =
+            categoryNameByKey.get(`sku:${productSkuKey(product.sku)}`) ??
+            categoryNameByKey.get(`name:${productNameKey(product.name)}`);
           if (!categoryName) continue;
           const categoryId = categoryIdByName.get(categoryName);
           if (!categoryId) continue;
