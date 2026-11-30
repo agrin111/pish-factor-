@@ -45,6 +45,8 @@ export interface EditorProduct {
   id: string;
   sku: string;
   name: string;
+  categoryName?: string | null;
+  categorySortOrder?: number | null;
   factory?: string | null;
   specs: string | null;
   size: string | null;

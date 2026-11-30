@@ -9,7 +9,7 @@ export default async function NewInvoicePage() {
   await requireUser();
   const company = await getCompanySettings();
 
-  const [customers, products] = await Promise.all([
+  const [customers, products, categories] = await Promise.all([
     prisma.customer.findMany({
       orderBy: { name: 'asc' },
       select: {
@@ -31,6 +31,7 @@ export default async function NewInvoicePage() {
         id: true,
         sku: true,
         name: true,
+        categoryId: true,
         factory: true,
         specs: true,
         size: true,
@@ -41,16 +42,27 @@ export default async function NewInvoicePage() {
         weightPerUnitKg: true,
       },
     }),
+    prisma.productCategory.findMany({
+      orderBy: { sortOrder: 'asc' },
+      select: { id: true, name: true, sortOrder: true },
+    }),
   ]);
+
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
 
   return (
     <InvoiceEditor
       customers={customers}
-      products={products.map((product) => ({
-        ...product,
-        unitPrice: product.unitPrice.toString(),
-        weightPerUnitKg: product.weightPerUnitKg.toString(),
-      }))}
+      products={products.map((product) => {
+        const category = product.categoryId ? categoryById.get(product.categoryId) : undefined;
+        return {
+          ...product,
+          unitPrice: product.unitPrice.toString(),
+          weightPerUnitKg: product.weightPerUnitKg.toString(),
+          categoryName: category?.name ?? null,
+          categorySortOrder: category?.sortOrder ?? null,
+        };
+      })}
       defaults={{
         currency: company.currency,
         includeVat: company.defaultIncludeVat,
