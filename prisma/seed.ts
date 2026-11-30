@@ -8,7 +8,13 @@
  *   SEED_DEMO=1 npm run db:seed
  */
 import { PrismaClient } from '@prisma/client';
-import { REAL_COMPANY_PROFILE, REAL_INVOICE_PRODUCTS } from '../lib/catalog-seed';
+import {
+  MARKET_CATEGORIES,
+  MARKET_PRICE_NOTE,
+  MARKET_PRODUCTS,
+  REAL_COMPANY_PROFILE,
+  REAL_INVOICE_PRODUCTS,
+} from '../lib/catalog-seed';
 
 const prisma = new PrismaClient();
 
@@ -82,6 +88,49 @@ async function main() {
     });
   }
   console.log(`✓ ${REAL_INVOICE_PRODUCTS.length} قلم کالای کاتالوگ آماده است.`);
+
+  // کاتالوگ کامل بازار: دسته‌بندی‌ها و کالاهای روز در همان فیلدهای استاندارد کالا
+  for (const category of MARKET_CATEGORIES) {
+    await prisma.productCategory.upsert({
+      where: { name: category.name },
+      create: category,
+      update: {},
+    });
+  }
+  console.log(`✓ ${MARKET_CATEGORIES.length} دسته‌بندی کالای بازار آماده است.`);
+
+  const marketCategories = await prisma.productCategory.findMany({
+    where: { name: { in: MARKET_CATEGORIES.map((category) => category.name) } },
+    select: { id: true, name: true },
+  });
+  const categoryIdByName = new Map(marketCategories.map((category) => [category.name, category.id]));
+
+  const CHUNK_SIZE = 100;
+  for (let index = 0; index < MARKET_PRODUCTS.length; index += CHUNK_SIZE) {
+    const chunk = MARKET_PRODUCTS.slice(index, index + CHUNK_SIZE);
+    await prisma.$transaction(
+      chunk.map((product) => {
+        const data = {
+          name: product.name,
+          categoryId: categoryIdByName.get(product.category) ?? null,
+          specs: product.sub,
+          unit: product.unit,
+          weightPerUnitKg: 0,
+          unitPrice: product.unitPrice,
+          description: MARKET_PRICE_NOTE,
+        };
+        return prisma.product.upsert({
+          where: { sku: product.sku },
+          create: { sku: product.sku, ...data },
+          update: data,
+        });
+      }),
+    );
+    if ((index / CHUNK_SIZE) % 10 === 0) {
+      console.log(`  … ${Math.min(index + CHUNK_SIZE, MARKET_PRODUCTS.length)}/${MARKET_PRODUCTS.length}`);
+    }
+  }
+  console.log(`✓ ${MARKET_PRODUCTS.length} قلم کالای بازار به کاتالوگ اضافه/بروزرسانی شد.`);
 
   if (process.env.SEED_DEMO === '1') {
     const admin = await prisma.user.findUnique({ where: { username } });

@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { REAL_COMPANY_PROFILE, REAL_INVOICE_PRODUCTS } from '@/lib/catalog-seed';
+import {
+  MARKET_CATEGORIES,
+  MARKET_PRICE_NOTE,
+  MARKET_PRODUCTS,
+  REAL_COMPANY_PROFILE,
+  REAL_INVOICE_PRODUCTS,
+} from '@/lib/catalog-seed';
 
 type Row = Record<string, unknown>;
 
@@ -40,6 +46,18 @@ function createInitialMockStore(): MockStore {
   const cat3 = 'cat-3';
   const cat4 = 'cat-4';
   const cat5 = 'cat-5';
+
+  const marketCategories = MARKET_CATEGORIES.map((category, index) => ({
+    id: `cat-market-${index + 1}`,
+    name: category.name,
+    sortOrder: category.sortOrder,
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const marketCategoryIdByName = new Map(
+    marketCategories.map((category) => [category.name, category.id]),
+  );
 
   return {
     user: [
@@ -81,25 +99,46 @@ function createInitialMockStore(): MockStore {
       { id: cat3, name: 'ابزار آلات ساختمانی', sortOrder: 3, isActive: true, createdAt: now, updatedAt: now },
       { id: cat4, name: 'تاسیسات', sortOrder: 4, isActive: true, createdAt: now, updatedAt: now },
       { id: cat5, name: 'آلیاژی', sortOrder: 5, isActive: true, createdAt: now, updatedAt: now },
+      ...marketCategories,
     ],
-    product: REAL_INVOICE_PRODUCTS.map((product, index) => ({
-      id: `prod-${index + 1}`,
-      sku: product.sku,
-      name: product.name,
-      categoryId: cat2,
-      factory: null,
-      specs: product.specs ?? null,
-      size: product.size ?? null,
-      thickness: null,
-      length: product.length ?? null,
-      unit: product.unit,
-      weightPerUnitKg: new Prisma.Decimal(0),
-      unitPrice: new Prisma.Decimal(product.unitPrice),
-      description: product.description ?? null,
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    })),
+    product: [
+      ...REAL_INVOICE_PRODUCTS.map((product, index) => ({
+        id: `prod-${index + 1}`,
+        sku: product.sku,
+        name: product.name,
+        categoryId: cat2,
+        factory: null,
+        specs: product.specs ?? null,
+        size: product.size ?? null,
+        thickness: null,
+        length: product.length ?? null,
+        unit: product.unit,
+        weightPerUnitKg: new Prisma.Decimal(0),
+        unitPrice: new Prisma.Decimal(product.unitPrice),
+        description: product.description ?? null,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      })),
+      ...MARKET_PRODUCTS.map((product, index) => ({
+        id: `prod-market-${index + 1}`,
+        sku: product.sku,
+        name: product.name,
+        categoryId: marketCategoryIdByName.get(product.category) ?? null,
+        factory: null,
+        specs: product.sub,
+        size: null,
+        thickness: null,
+        length: null,
+        unit: product.unit,
+        weightPerUnitKg: new Prisma.Decimal(0),
+        unitPrice: new Prisma.Decimal(product.unitPrice),
+        description: MARKET_PRICE_NOTE,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      })),
+    ],
     quotation: [],
     quotationItem: [],
     quotationStatusHistory: [],

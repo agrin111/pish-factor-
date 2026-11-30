@@ -1,4 +1,5 @@
 import type { Currency, UnitType } from '@prisma/client';
+import marketCatalogFile from '../data/market-catalog.json';
 
 /**
  * اطلاعات پایه برگرفته از پیش‌فاکتور واقعی شرکت
@@ -40,6 +41,33 @@ export interface SeedProduct {
 }
 
 const PRICE_NOTE = 'قیمت پایه بر اساس پیش‌فاکتور ۰۰g۱۶۵ (۱۴۰۵/۰۹/۰۷)';
+
+export interface MarketCatalogItem {
+  sku: string;
+  name: string;
+  category: string;
+  sub: string | null;
+  unit: UnitType;
+  unitPrice: number;
+}
+
+const MARKET_CATALOG = marketCatalogFile as {
+  updatedAt: string;
+  items: MarketCatalogItem[];
+};
+
+export const MARKET_CATALOG_UPDATED_AT = MARKET_CATALOG.updatedAt;
+
+/** توضیحی که روی هر کالای کاتالوگ بازار ثبت می‌شود (بدون نام منبع). */
+export const MARKET_PRICE_NOTE = `قیمت روز بازار (بدون احتساب مالیات) — بروزرسانی ${MARKET_CATALOG_UPDATED_AT}`;
+
+/** کل کالاهای بازار با قیمت ریالی روز، آمادهٔ درج در کاتالوگ سامانه. */
+export const MARKET_PRODUCTS: MarketCatalogItem[] = MARKET_CATALOG.items;
+
+/** دسته‌بندی‌های استخراج‌شده از همان کاتالوگ، برای فیلتر کالاها در سامانه. */
+export const MARKET_CATEGORIES = [...new Set(MARKET_PRODUCTS.map((product) => product.category))].map(
+  (name, index) => ({ name, sortOrder: 10 + index }),
+);
 
 /** ردیف‌های کالای همان پیش‌فاکتور واقعی، با قیمت واحد ریالی. */
 export const REAL_INVOICE_PRODUCTS: SeedProduct[] = [
