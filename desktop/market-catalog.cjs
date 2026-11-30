@@ -56,17 +56,47 @@ async function ensureMarketCatalog(client, catalogFile, log = () => {}) {
   );
   const categoryIdByName = new Map(categoryRows.map((row) => [row.name, row.id]));
 
-  // ۲) اگر همه کالاهای کاتالوگ از قبل هستند، کاری لازم نیست
+  // ۲) کالاهای کاتالوگی که بدون دسته ذخیره شده‌اند ترمیم می‌شوند.
+  // در نصب‌های قدیمی‌تر (پیش از افزودن دسته‌بندی) یا درج ناقص، ردیف با categoryId
+  // خالی باقی می‌ماند و کالا در انتخاب‌گر زیر «بدون دسته» می‌افتد.
+  let repaired = 0;
+  const { rows: missingRows } = await client.query(
+    `SELECT count(*)::int AS count FROM "Product" WHERE sku LIKE 'MK-%' AND "categoryId" IS NULL`,
+  );
+  if ((missingRows[0]?.count ?? 0) > 0) {
+    const itemsWithCategory = items.filter((item) => categoryIdByName.has(item.category));
+    for (let start = 0; start < itemsWithCategory.length; start += CHUNK_SIZE) {
+      const chunk = itemsWithCategory.slice(start, start + CHUNK_SIZE);
+      const placeholders = chunk.map(
+        (_item, index) => `($${index * 2 + 1}::text, $${index * 2 + 2}::text)`,
+      );
+      const params = chunk.flatMap((item) => [
+        String(item.sku),
+        categoryIdByName.get(item.category),
+      ]);
+      const result = await client.query(
+        `UPDATE "Product" AS p
+            SET "categoryId" = v.category_id, "updatedAt" = now()
+           FROM (VALUES ${placeholders.join(', ')}) AS v(sku, category_id)
+          WHERE p.sku = v.sku AND p."categoryId" IS NULL`,
+        params,
+      );
+      repaired += result.rowCount ?? 0;
+    }
+    if (repaired > 0) log(`✓ ${repaired} کالای کاتالوگ که بدون دسته بود ترمیم شد.`);
+  }
+
+  // ۳) اگر همه کالاهای کاتالوگ از قبل هستند، کاری لازم نیست
   const { rows: countRows } = await client.query(
     `SELECT count(*)::int AS count FROM "Product" WHERE sku LIKE 'MK-%'`,
   );
   const existing = countRows[0]?.count ?? 0;
   if (existing >= items.length) {
     log(`کاتالوگ بازار از قبل کامل است (${existing} قلم)`);
-    return { inserted: 0, total: items.length };
+    return { inserted: 0, total: items.length, repaired };
   }
 
-  // ۳) درج دسته‌ای کالاها (هر ردیف ۸ پارامتر)
+  // ۴) درج دسته‌ای کالاها (هر ردیف ۸ پارامتر)
   let inserted = 0;
   for (let start = 0; start < items.length; start += CHUNK_SIZE) {
     const chunk = items.slice(start, start + CHUNK_SIZE);
@@ -102,7 +132,7 @@ async function ensureMarketCatalog(client, catalogFile, log = () => {}) {
   }
 
   log(`✓ ${inserted} قلم کالای بازار به کاتالوگ اضافه شد (${items.length} قلم کل).`);
-  return { inserted, total: items.length };
+  return { inserted, total: items.length, repaired };
 }
 
 module.exports = { ensureMarketCatalog };
