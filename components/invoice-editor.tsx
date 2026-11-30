@@ -19,6 +19,7 @@ import {
   toPersianDigits,
 } from '@/lib/format';
 import { NumberField } from '@/components/number-field';
+import { ProductPicker } from '@/components/product-picker';
 import {
   DELIVERY_TERMS_SUGGESTIONS,
   PAYMENT_TERMS_SUGGESTIONS,
@@ -584,18 +585,12 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
                 <tr key={row.key}>
                   <td className="numeric text-center">{formatNumber(index + 1, 0)}</td>
                   <td>
-                    <select
-                      className="select !py-1.5 text-xs"
+                    <ProductPicker
+                      products={products}
                       value={row.productId}
-                      onChange={(event) => applyProduct(row.key, event.target.value)}
-                    >
-                      <option value="">— انتخاب از کاتالوگ —</option>
-                      {products.map((product) => (
-                        <option key={product.id} value={product.id}>
-                          {formatPersianText(product.name)} ({toPersianDigits(product.sku)})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(productId) => applyProduct(row.key, productId)}
+                      ariaLabel={`انتخاب کالای ردیف ${index + 1} از کاتالوگ`}
+                    />
                   </td>
                   <td>
                     <input

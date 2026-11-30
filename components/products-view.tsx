@@ -1,7 +1,7 @@
 'use client';
 
 import { useActionState, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Layers, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
   deleteCategoryAction,
@@ -50,13 +50,28 @@ interface Props {
   categories: CategoryRow[];
   currency: string;
   isAdmin: boolean;
+  total: number;
+  page: number;
+  pageSize: number;
+  filters: { query: string; categoryId: string; status: 'ALL' | 'ACTIVE' | 'INACTIVE' };
 }
 
-export function ProductsView({ products, categories, currency, isAdmin }: Props) {
+export function ProductsView({
+  products,
+  categories,
+  currency,
+  isAdmin,
+  total,
+  page,
+  pageSize,
+  filters,
+}: Props) {
   const router = useRouter();
-  const [query, setQuery] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [query, setQuery] = useState(filters.query);
+  const [categoryFilter, setCategoryFilter] = useState(filters.categoryId);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>(filters.status);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ProductRow | null>(null);
   const [categoryOpen, setCategoryOpen] = useState(false);
@@ -115,28 +130,37 @@ export function ProductsView({ products, categories, currency, isAdmin }: Props)
     }
   }, [toggleState, deleteState, router]);
 
-  const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return products.filter((product) => {
-      if (categoryFilter && product.categoryId !== categoryFilter) return false;
-      if (statusFilter === 'ACTIVE' && !product.isActive) return false;
-      if (statusFilter === 'INACTIVE' && product.isActive) return false;
-      if (!term) return true;
-      return [
-        product.name,
-        product.sku,
-        product.specs,
-        product.size,
-        product.thickness,
-        product.length,
-        product.factory,
-        product.categoryName,
-        product.description,
-      ]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(term));
-    });
-  }, [products, query, categoryFilter, statusFilter]);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const firstOnPage = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const lastOnPage = Math.min(page * pageSize, total);
+
+  const updateFilters = (patch: {
+    q?: string;
+    category?: string;
+    status?: string;
+    page?: number;
+  }) => {
+    const next = new URLSearchParams(searchParams.toString());
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined || value === '') next.delete(key);
+      else next.set(key, String(value));
+    }
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  useEffect(() => {
+    setQuery(filters.query);
+  }, [filters.query]);
+
+  useEffect(() => {
+    if (query.trim() === filters.query) return;
+    const timer = setTimeout(() => {
+      updateFilters({ q: query.trim() || undefined, page: undefined });
+    }, 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, filters.query]);
 
   return (
     <div className="space-y-4">
@@ -189,7 +213,10 @@ export function ProductsView({ products, categories, currency, isAdmin }: Props)
         </div>
         <select
           value={categoryFilter}
-          onChange={(event) => setCategoryFilter(event.target.value)}
+          onChange={(event) => {
+            setCategoryFilter(event.target.value);
+            updateFilters({ category: event.target.value, page: undefined });
+          }}
           className="select max-w-[200px]"
           aria-label="فیلتر دسته‌بندی"
         >
@@ -202,7 +229,11 @@ export function ProductsView({ products, categories, currency, isAdmin }: Props)
         </select>
         <select
           value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE')}
+          onChange={(event) => {
+            const value = event.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE';
+            setStatusFilter(value);
+            updateFilters({ status: value === 'ALL' ? undefined : value, page: undefined });
+          }}
           className="select max-w-[150px]"
           aria-label="فیلتر وضعیت کالا"
         >
@@ -210,17 +241,15 @@ export function ProductsView({ products, categories, currency, isAdmin }: Props)
           <option value="ACTIVE">فقط فعال</option>
           <option value="INACTIVE">فقط غیرفعال</option>
         </select>
-        <span className="muted numeric text-xs">
-          {formatNumber(filtered.length, 0)} کالا
-        </span>
+        <span className="muted numeric text-xs">{formatNumber(total, 0)} کالا</span>
       </div>
 
-      {filtered.length === 0 ? (
+      {products.length === 0 ? (
         <EmptyState
           icon={Package}
           title="کالایی یافت نشد"
           hint={
-            products.length === 0
+            total === 0 && !filters.query && !filters.categoryId && filters.status === 'ALL'
               ? 'برای شروع، اولین کالا را تعریف کنید.'
               : 'عبارت جستجو یا فیلترها را تغییر دهید.'
           }
@@ -241,7 +270,7 @@ export function ProductsView({ products, categories, currency, isAdmin }: Props)
               </tr>
             </thead>
             <tbody>
-              {filtered.map((product) => (
+              {products.map((product) => (
                 <tr key={product.id}>
                   <td className="font-semibold">
                     {formatPersianText(product.name)}
@@ -331,6 +360,36 @@ export function ProductsView({ products, categories, currency, isAdmin }: Props)
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {total > 0 && (
+        <div className="card card-pad flex flex-wrap items-center justify-between gap-3">
+          <span className="muted numeric text-xs">
+            نمایش {formatNumber(firstOnPage, 0)} تا {formatNumber(lastOnPage, 0)} از{' '}
+            {formatNumber(total, 0)} کالا
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={page <= 1}
+              onClick={() => updateFilters({ page: page - 1 })}
+            >
+              قبلی
+            </button>
+            <span className="numeric text-xs">
+              صفحه {formatNumber(page, 0)} از {formatNumber(totalPages, 0)}
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={page >= totalPages}
+              onClick={() => updateFilters({ page: page + 1 })}
+            >
+              بعدی
+            </button>
+          </div>
         </div>
       )}
 
