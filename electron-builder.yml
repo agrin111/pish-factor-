@@ -27,6 +27,9 @@ extraResources:
     to: app/.next/standalone
   - from: prisma/migrations
     to: app/prisma/migrations
+  # کاتالوگ کالای بازار برای درج در دیتابیس هنگام اجرا
+  - from: data/market-catalog.json
+    to: app/data/market-catalog.json
 
 # asar خاموش است تا فایل‌های اجرایی PostgreSQL همراه برنامه قابل اجرا بمانند
 asar: false

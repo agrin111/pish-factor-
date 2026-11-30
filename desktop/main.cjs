@@ -16,6 +16,7 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { randomBytes, scryptSync } = require('node:crypto');
 const { AutoUpdater } = require('./auto-updater.cjs');
+const { ensureMarketCatalog } = require('./market-catalog.cjs');
 
 const GITHUB_RELEASES_URL = 'https://github.com/agrin111/pish-factor-/releases/latest';
 const isDev = !app.isPackaged;
@@ -27,6 +28,9 @@ const serverRoot = isDev
 const migrationsRoot = isDev
   ? path.join(projectRoot, 'prisma', 'migrations')
   : path.join(process.resourcesPath, 'app', 'prisma', 'migrations');
+const marketCatalogFile = isDev
+  ? path.join(projectRoot, 'data', 'market-catalog.json')
+  : path.join(process.resourcesPath, 'app', 'data', 'market-catalog.json');
 
 const ADMIN_USERNAME = process.env.PISHFACTOR_ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.PISHFACTOR_ADMIN_PASSWORD || 'Aghrin@1404';
@@ -361,6 +365,12 @@ async function startDatabase(config) {
     await applyMigrations(client);
     const createdAdmin = await seedFirstRun(client);
     log(createdAdmin ? 'حساب مدیر اولیه ساخته شد' : 'حساب مدیر از قبل وجود دارد');
+    try {
+      await ensureMarketCatalog(client, marketCatalogFile, log);
+    } catch (catalogError) {
+      // کاتالوگ نباید باز شدن برنامه را متوقف کند
+      log('بارگذاری کاتالوگ بازار ناموفق بود:', catalogError?.message || String(catalogError));
+    }
   } finally {
     await client.end();
   }
