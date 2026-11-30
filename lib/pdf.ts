@@ -245,26 +245,37 @@ export async function renderQuotationPdf(
     width: headerTextW,
     align: 'right',
   });
-  doc.font('fa').fontSize(isA5 ? 6.8 : 8.5).fillColor(MUTED);
-  text(
-    [letterhead.subtitle, letterhead.phone ? `تلفن: ${letterhead.phone}` : null, letterhead.website]
+  // هر خط جداگانه رندر می‌شود: اگر یک متن چندخطی شود، بازآرایی راست‌به‌چپ PDFKit
+  // کدهای لاتین خط دوم (تلفن، وب‌سایت) را برعکس نشان می‌دهد.
+  const contactLine =
+    [letterhead.subtitle, letterhead.phone ? `تلفن: ${letterhead.phone}` : null]
       .filter(Boolean)
-      .join('  |  ') || 'اطلاعات سربرگ در بخش تنظیمات قابل ویرایش است.',
-    headerTextLeft,
-    headerTop + (isA5 ? 31 : 40),
-    { width: headerTextW, align: 'right' },
-  );
-  text(
-    [
-      letterhead.nationalId ? `شناسه ملی: ${letterhead.nationalId}` : null,
-      letterhead.economicCode ? `کد اقتصادی: ${letterhead.economicCode}` : null,
-    ]
-      .filter(Boolean)
-      .join('  |  '),
-    headerTextLeft,
-    headerTop + (isA5 ? 47 : 58),
-    { width: headerTextW, align: 'right' },
-  );
+      .join('  |  ') || 'اطلاعات سربرگ در بخش تنظیمات قابل ویرایش است.';
+  const websiteLine = letterhead.website ?? '';
+  const legalLine = [
+    letterhead.nationalId ? `شناسه ملی: ${letterhead.nationalId}` : null,
+    letterhead.economicCode ? `کد اقتصادی: ${letterhead.economicCode}` : null,
+  ]
+    .filter(Boolean)
+    .join('  |  ');
+
+  const infoFontSize = isA5 ? 6.8 : 8.5;
+  const infoTop = headerTop + (isA5 ? 31 : 40);
+  const infoStep = isA5 ? 10 : 11.5;
+  doc.font('fa').fontSize(infoFontSize).fillColor(MUTED);
+  const infoLineOpts = {
+    width: headerTextW,
+    align: 'right' as const,
+    height: infoStep - 1,
+    lineBreak: false,
+    ellipsis: true,
+  };
+  text(contactLine, headerTextLeft, infoTop, infoLineOpts);
+  const websiteTop = infoTop + infoStep;
+  if (websiteLine) text(websiteLine, headerTextLeft, websiteTop, infoLineOpts);
+  if (legalLine) {
+    text(legalLine, headerTextLeft, websiteLine ? websiteTop + infoStep : websiteTop, infoLineOpts);
+  }
 
   // ------------------------------------------------------------- buyer/seller
   let y = headerTop + headerH + (isA5 ? 8 : 12);
@@ -304,6 +315,13 @@ export async function renderQuotationPdf(
     ['نشانی', [quotation.customerCity, quotation.customerAddress].filter(Boolean).join(' — ')],
   ];
 
+  // عرض ستون برچسب از بلندترین برچسب محاسبه می‌شود تا برچسب‌ها دوخطی نشوند و روی هم نیفتند
+  doc.font('fa').fontSize(isA5 ? 6.6 : 8);
+  const infoLabelW =
+    Math.max(
+      ...[...sellerRows, ...buyerRows].map(([label]) => doc.widthOfString(fa(`${label}:`))),
+    ) + (isA5 ? 3 : 4);
+
   const maxInfoRows = Math.max(sellerRows.length, buyerRows.length);
   const boxH = Math.max(isA5 ? 74 : 92, (isA5 ? 24 : 30) + maxInfoRows * rowStep + 4);
 
@@ -314,16 +332,16 @@ export async function renderQuotationPdf(
     text(title, x + 6, y + (isA5 ? 4.5 : 6), { width: boxW - 12, align: 'right' });
     doc.font('fa').fontSize(isA5 ? 6.6 : 8);
     let rowY = y + (isA5 ? 21 : 26);
-    const labelW = isA5 ? 46 : 58;
     for (const [label, value] of rows) {
       doc.fillColor(MUTED);
-      text(`${label}:`, x + 6, rowY, { width: labelW, align: 'right' });
+      text(`${label}:`, x + 6, rowY, { width: infoLabelW, align: 'right', lineBreak: false });
       doc.fillColor(NAVY);
-      text(value || '—', x + labelW + 6, rowY, {
-        width: boxW - labelW - 14,
+      text(value || '—', x + infoLabelW + 6, rowY, {
+        width: boxW - infoLabelW - 14,
         align: 'right',
         ellipsis: true,
         height: rowStep,
+        lineBreak: false,
       });
       rowY += rowStep;
     }

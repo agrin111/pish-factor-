@@ -29,18 +29,6 @@ export const mobileSchema = z
   .max(20, 'شماره موبایل معتبر نیست.')
   .regex(/^[\d+\-() \u06F0-\u06F9]+$/, 'شماره موبایل فقط می‌تواند شامل رقم و علامت باشد.');
 
-export const usernameSchema = z
-  .string({ required_error: 'نام کاربری الزامی است.' })
-  .trim()
-  .min(3, 'نام کاربری حداقل ۳ کاراکتر است.')
-  .max(40, 'نام کاربری حداکثر ۴۰ کاراکتر است.')
-  .regex(/^[a-zA-Z0-9._-]+$/, 'نام کاربری فقط شامل حروف انگلیسی، رقم، نقطه، خط تیره و زیرخط است.');
-
-export const passwordSchema = z
-  .string({ required_error: 'رمز عبور الزامی است.' })
-  .min(8, 'رمز عبور باید حداقل ۸ کاراکتر باشد.')
-  .max(72, 'رمز عبور بیش از حد طولانی است.');
-
 export const customerSchema = z.object({
   id: z.string().optional(),
   name: requiredText('نام مشتری', 120),
@@ -194,33 +182,6 @@ export const letterheadUpdateSchema = z.object({
   bankInfo: optionalText(600),
   logoDataUrl: z.preprocess(emptyToUndefined, z.string().max(4_000_000).optional()),
 });
-
-export const userCreateSchema = z.object({
-  username: usernameSchema,
-  fullName: requiredText('نام و نام خانوادگی', 120),
-  password: passwordSchema,
-  role: z.enum(['ADMIN', 'SALES']).default('SALES'),
-  phone: optionalText(40),
-});
-
-export const userUpdateSchema = z.object({
-  id: z.string().min(1),
-  fullName: requiredText('نام و نام خانوادگی', 120),
-  role: z.enum(['ADMIN', 'SALES']),
-  phone: optionalText(40),
-  isActive: z.coerce.boolean().default(true),
-});
-
-export const passwordChangeSchema = z
-  .object({
-    id: z.string().min(1),
-    password: passwordSchema,
-    confirm: z.string().min(1, 'تکرار رمز عبور الزامی است.'),
-  })
-  .refine((data) => data.password === data.confirm, {
-    message: 'رمز عبور و تکرار آن یکسان نیستند.',
-    path: ['confirm'],
-  });
 
 export const statusChangeSchema = z.object({
   id: z.string().min(1),

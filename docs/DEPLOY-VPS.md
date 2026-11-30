@@ -45,8 +45,8 @@ nano .env
 | `POSTGRES_PASSWORD` | رمز دیتابیس (قوی و تصادفی) |
 | `POSTGRES_DB` | نام دیتابیس (`pishfactor`) |
 | `SESSION_SECRET` | کلید امضای نشست، حداقل ۳۲ کاراکتر تصادفی |
-| `SEED_ADMIN_USERNAME` | نام کاربری مدیر اولیه |
-| `SEED_ADMIN_PASSWORD` | رمز مدیر اولیه (حداقل ۸ کاراکتر) |
+| `SEED_ADMIN_USERNAME` | نام کاربری کاربر سیستمی (بدون رمز عبور) |
+| `SEED_ADMIN_NAME` | نام نمایشی کاربر سیستمی |
 | `APP_URL` | آدرس عمومی سامانه، مانند `https://pishfactor.example.com` |
 | `APP_PORT` | پورت میزبان (پیش‌فرض ۳۰۰۰) |
 

@@ -21,3 +21,6 @@ release/
 
 # اسکرین‌شات‌ها و خروجی‌های بررسی موقت
 artifacts/
+/freebuff-sites-build/
+/.open-next/
+/.wrangler/

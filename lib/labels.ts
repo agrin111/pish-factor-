@@ -49,8 +49,10 @@ export const UNITS = Object.keys(UNIT_LABEL) as UnitType[];
 export const STATUSES = Object.keys(STATUS_LABEL) as QuotationStatus[];
 
 export const PAYMENT_TERMS_SUGGESTIONS = [
-  '۵۰٪ پیش‌پرداخت و مابقی هنگام تحویل',
+  'نقدی — تسویه ۱۰۰٪ پیش‌پرداخت',
   'نقدی هنگام تحویل',
+  'غیر نقدی — طبق توافق طرفین',
+  '۵۰٪ پیش‌پرداخت و مابقی هنگام تحویل',
   '۳۰٪ پیش‌پرداخت، ۷۰٪ هنگام بارگیری',
 ];
 

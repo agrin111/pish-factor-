@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
   BarChart3,
@@ -9,19 +9,17 @@ import {
   Download,
   FilePenLine,
   FileText,
+  History,
   LayoutDashboard,
-  LogOut,
   Menu,
   Package,
   Plus,
   RefreshCw,
-  Shield,
   Users,
   X,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/brand-logo';
 import { UpdateToast } from '@/components/update-toast';
-import { logoutAction } from '@/actions/auth';
 import type { Role } from '@prisma/client';
 import { formatJalaliLong } from '@/lib/jalali';
 import { toPersianDigits } from '@/lib/format';
@@ -49,7 +47,7 @@ const NAV = [
   { href: '/customers', label: 'مدیریت مشتریان', icon: Users, count: 'customers' as const },
   { href: '/products', label: 'مدیریت کالا و قیمت', icon: Package, count: 'products' as const },
   { href: '/reports', label: 'گزارش‌های فروش', icon: BarChart3 },
-  { href: '/users', label: 'کاربران و لاگ فعالیت', icon: Shield, adminOnly: true },
+  { href: '/activity', label: 'تاریخچه فعالیت', icon: History },
   { href: '/settings', label: 'تنظیمات شرکت', icon: Building2, adminOnly: true },
 ];
 
@@ -60,7 +58,7 @@ const TITLES: Record<string, string> = {
   '/customers': 'مدیریت مشتریان',
   '/products': 'مدیریت کالا و قیمت',
   '/reports': 'گزارش‌های فروش',
-  '/users': 'کاربران و لاگ فعالیت',
+  '/activity': 'تاریخچه فعالیت',
   '/settings': 'تنظیمات شرکت',
 };
 
@@ -69,7 +67,6 @@ const UPDATE_BUTTON_CLASS =
 
 export function AppShell({ user, companyName, logoDataUrl, counts, children }: AppShellProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopState, setDesktopState] = useState<DesktopUpdateState | null>(null);
   const isAdmin = user.role === 'ADMIN';
@@ -104,11 +101,6 @@ export function AppShell({ user, companyName, logoDataUrl, counts, children }: A
     Object.entries(TITLES).find(([path]) => pathname.startsWith(path))?.[1] ?? 'Aghrin PishFactor';
 
   const visibleNav = NAV.filter((item) => !item.adminOnly || isAdmin);
-
-  const handleLogout = async () => {
-    await logoutAction();
-    router.push('/login');
-  };
 
   return (
     <div className="flex min-h-screen bg-surface">
@@ -283,20 +275,8 @@ export function AppShell({ user, companyName, logoDataUrl, counts, children }: A
             <div className="truncate text-[13px] font-medium">{user.fullName}</div>
             <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-steel-400">
               <span>{isAdmin ? 'مدیر سیستم' : 'کارمند فروش'}</span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate text-[11px]" dir="ltr">
-                {user.username}
-              </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="btn btn-ghost w-full border border-white/10 !text-steel-200 hover:!bg-white/10 hover:!text-white"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>خروج امن از حساب</span>
-          </button>
         </div>
       </aside>
 

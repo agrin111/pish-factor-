@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID, randomBytes, scryptSync } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
+import { REAL_COMPANY_PROFILE, REAL_INVOICE_PRODUCTS } from '@/lib/catalog-seed';
 
 type Row = Record<string, unknown>;
 
@@ -28,22 +29,10 @@ declare global {
   var __prismaUseMock: boolean | undefined;
 }
 
-function hashSeedPassword(password: string): string {
-  const salt = randomBytes(16).toString('hex');
-  const derived = scryptSync(password, salt, 64, {
-    N: 16384,
-    r: 8,
-    p: 1,
-    maxmem: 64 * 1024 * 1024,
-  });
-  return `scrypt$${salt}$${derived.toString('hex')}`;
-}
-
 function createInitialMockStore(): MockStore {
   const now = new Date();
   const adminId = 'seed-admin-1';
   const username = (process.env.SEED_ADMIN_USERNAME ?? 'admin').toLowerCase();
-  const password = process.env.SEED_ADMIN_PASSWORD ?? 'Aghrin@1404';
   const fullName = process.env.SEED_ADMIN_NAME ?? 'مدیر سیستم';
 
   const cat1 = 'cat-1';
@@ -58,7 +47,7 @@ function createInitialMockStore(): MockStore {
         id: adminId,
         username,
         fullName,
-        passwordHash: hashSeedPassword(password),
+        passwordHash: '',
         role: 'ADMIN',
         isActive: true,
         phone: null,
@@ -93,108 +82,51 @@ function createInitialMockStore(): MockStore {
       { id: cat4, name: 'تاسیسات', sortOrder: 4, isActive: true, createdAt: now, updatedAt: now },
       { id: cat5, name: 'آلیاژی', sortOrder: 5, isActive: true, createdAt: now, updatedAt: now },
     ],
-    product: [
-      {
-        id: 'prod-1',
-        sku: 'ST-1250-G',
-        name: 'ورق گالوانیزه ۱۲۵۰',
-        categoryId: cat2,
-        factory: null,
-        specs: 'گرید ST12 — روکش روی ۱۲۰ گرم',
-        size: '۱۲۵۰ میلی‌متر',
-        thickness: '۰.۵ میلی‌متر',
-        length: '۲۵۰۰ میلی‌متر',
-        unit: 'SHEET',
-        weightPerUnitKg: new Prisma.Decimal(12.5),
-        unitPrice: new Prisma.Decimal(1250000),
-        description: 'داده نمایشی محیط توسعه',
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'prod-2',
-        sku: 'PR-4040',
-        name: 'پروفیل قوطی ۴۰×۴۰',
-        categoryId: cat2,
-        factory: null,
-        specs: 'ضخامت ۲ میلی‌متر — طول شاخه ۶ متر',
-        size: '۴۰×۴۰',
-        thickness: '۲ میلی‌متر',
-        length: '۶۰۰۰ میلی‌متر',
-        unit: 'BRANCH',
-        weightPerUnitKg: new Prisma.Decimal(14.2),
-        unitPrice: new Prisma.Decimal(890000),
-        description: 'داده نمایشی محیط توسعه',
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'prod-3',
-        sku: 'RB-16',
-        name: 'میلگرد آجدار سایز ۱۶',
-        categoryId: cat2,
-        factory: null,
-        specs: 'A3 — کارخانه فولاد',
-        size: '۱۶',
-        thickness: '',
-        length: '۱۲۰۰۰ میلی‌متر',
-        unit: 'KILOGRAM',
-        weightPerUnitKg: new Prisma.Decimal(1),
-        unitPrice: new Prisma.Decimal(42000),
-        description: 'داده نمایشی محیط توسعه',
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'prod-4',
-        sku: 'IP-14',
-        name: 'تیرآهن ۱۴',
-        categoryId: cat5,
-        factory: null,
-        specs: 'IPE — طول شاخه ۱۲ متر',
-        size: '۱۴',
-        thickness: '',
-        length: '۱۲۰۰۰ میلی‌متر',
-        unit: 'KILOGRAM',
-        weightPerUnitKg: new Prisma.Decimal(1),
-        unitPrice: new Prisma.Decimal(45500),
-        description: 'داده نمایشی محیط توسعه',
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
+    product: REAL_INVOICE_PRODUCTS.map((product, index) => ({
+      id: `prod-${index + 1}`,
+      sku: product.sku,
+      name: product.name,
+      categoryId: cat2,
+      factory: null,
+      specs: product.specs ?? null,
+      size: product.size ?? null,
+      thickness: null,
+      length: product.length ?? null,
+      unit: product.unit,
+      weightPerUnitKg: new Prisma.Decimal(0),
+      unitPrice: new Prisma.Decimal(product.unitPrice),
+      description: product.description ?? null,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    })),
     quotation: [],
     quotationItem: [],
     quotationStatusHistory: [],
     companySettings: [
       {
         id: 1,
-        companyName: 'شرکت آهن آگرین',
-        subtitle: null,
+        companyName: REAL_COMPANY_PROFILE.companyName,
+        subtitle: REAL_COMPANY_PROFILE.subtitle,
         logoDataUrl: null,
-        phone: null,
-        secondaryPhone: null,
+        phone: REAL_COMPANY_PROFILE.phone,
+        secondaryPhone: REAL_COMPANY_PROFILE.secondaryPhone,
         email: null,
         website: null,
-        address: null,
+        address: REAL_COMPANY_PROFILE.address,
         nationalId: null,
         economicCode: null,
         registrationNo: null,
         bankInfo: null,
-        defaultPaymentTerms: '۵۰٪ پیش‌پرداخت و مابقی هنگام تحویل کالا',
-        defaultDeliveryTerms: 'تحویل در محل کارخانه فروشنده — هزینه حمل به عهده خریدار',
-        defaultNotes: null,
-        disclaimerText:
-          'این پیش‌فاکتور تا تاریخ اعتبار اعلام‌شده معتبر است. مبالغ بر اساس نرخ روز بازار محاسبه شده و تغییر نرخ ارز یا مواد اولیه می‌تواند موجب بازنگری قیمت شود.',
-        currency: 'TOMAN',
-        defaultVatRate: new Prisma.Decimal(10),
-        defaultIncludeVat: false,
-        defaultValidDays: 7,
-        numberPrefix: 'AG',
+        defaultPaymentTerms: REAL_COMPANY_PROFILE.defaultPaymentTerms,
+        defaultDeliveryTerms: REAL_COMPANY_PROFILE.defaultDeliveryTerms,
+        defaultNotes: REAL_COMPANY_PROFILE.defaultNotes,
+        disclaimerText: null,
+        currency: REAL_COMPANY_PROFILE.currency,
+        defaultVatRate: new Prisma.Decimal(REAL_COMPANY_PROFILE.defaultVatRate),
+        defaultIncludeVat: REAL_COMPANY_PROFILE.defaultIncludeVat,
+        defaultValidDays: REAL_COMPANY_PROFILE.defaultValidDays,
+        numberPrefix: REAL_COMPANY_PROFILE.numberPrefix,
         miscCompanyName: null,
         miscSubtitle: null,
         miscLogoDataUrl: null,
