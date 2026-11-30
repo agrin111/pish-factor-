@@ -254,15 +254,25 @@ function getMockStore(): MockStore {
           customerCity: null,
           ...q,
         }));
-        let addedDefaultCategory = false;
+        let storeChanged = false;
         for (const cat of defaults.productCategory) {
           if (!merged.productCategory.some((existing) => existing.name === cat.name)) {
             merged.productCategory.push({ ...cat, id: randomUUID() });
-            addedDefaultCategory = true;
+            storeChanged = true;
           }
         }
+        // کالاهای کاتالوگ که در فایل ذخیره‌سازی نسخه‌های قبلی نیستند اضافه می‌شوند؛
+        // کالاهای موجود و ویرایش‌های کاربر (قیمت/نام) دست‌نخورده می‌مانند.
+        const existingSkus = new Set(merged.product.map((row) => String(row.sku)));
+        for (const product of defaults.product) {
+          const sku = String(product.sku);
+          if (existingSkus.has(sku)) continue;
+          merged.product.push({ ...product, id: randomUUID() });
+          existingSkus.add(sku);
+          storeChanged = true;
+        }
         global.__mockPrismaStore = merged;
-        if (addedDefaultCategory) persistMockStore(merged);
+        if (storeChanged) persistMockStore(merged);
       } catch {
         global.__mockPrismaStore = defaults;
         persistMockStore(global.__mockPrismaStore);
