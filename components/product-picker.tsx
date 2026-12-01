@@ -11,6 +11,8 @@ export interface ProductPickerOption {
   sku: string;
   categoryName?: string | null;
   categorySortOrder?: number | null;
+  /** تعداد دفعات استفادهٔ کالا در پیش‌فاکتورها (برای فهرست پرتقاضا) */
+  usageCount?: number | null;
 }
 
 interface ProductPickerProps {
@@ -21,10 +23,15 @@ interface ProductPickerProps {
 }
 
 const ALL_CATEGORIES = '__all__';
+const POPULAR_KEY = '__popular__';
+const POPULAR_LABEL = 'پرتقاضا';
 const UNCATEGORIZED = 'بدون دسته';
 const GROUP_LIMIT = 20;
 const CATEGORY_LIMIT = 150;
 const SEARCH_LIMIT = 60;
+const POPULAR_LIMIT = 12;
+const RECENT_LIMIT = 8;
+const RECENT_STORAGE_KEY = 'agrin:recent-products';
 
 const categoryOf = (product: ProductPickerOption) => product.categoryName?.trim() || UNCATEGORIZED;
 
@@ -34,6 +41,23 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState(ALL_CATEGORIES);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+
+  // آخرین انتخاب‌های همین دستگاه تا حتی بدون سابقهٔ پیش‌فاکتور هم کالای
+  // پرکاربرد بالای فهرست باشد و کاربر مجبور به جستجو/گردش نشود.
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(RECENT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      setRecentIds(
+        parsed.filter((id): id is string => typeof id === 'string').slice(0, RECENT_LIMIT),
+      );
+    } catch {
+      /* ذخیره‌سازی محلی در دسترس نیست */
+    }
+  }, []);
 
   const selected = value ? products.find((product) => product.id === value) : undefined;
 
@@ -48,10 +72,52 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
       .map(([name]) => name);
   }, [products]);
 
+  /** کالاهای پرتقاضا: بیشترین استفاده در پیش‌فاکتورها + آخرین انتخاب‌های کاربر */
+  const popular = useMemo(() => {
+    const byId = new Map(products.map((product) => [product.id, product]));
+    const picked: ProductPickerOption[] = [];
+    const seen = new Set<string>();
+    const add = (product: ProductPickerOption | undefined) => {
+      if (!product || seen.has(product.id) || picked.length >= POPULAR_LIMIT) return;
+      seen.add(product.id);
+      picked.push(product);
+    };
+
+    for (const id of recentIds) add(byId.get(id));
+    const rated = products
+      .filter((product) => (product.usageCount ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          (b.usageCount ?? 0) - (a.usageCount ?? 0) || a.name.localeCompare(b.name, 'fa'),
+      );
+    for (const product of rated) add(product);
+
+    if (picked.length === 0) {
+      // نصب تازه و بدون سابقه: از پرجمعیت‌ترین دسته‌ها چند کالا پیشنهاد می‌شود.
+      const sizeByCategory = new Map<string, number>();
+      for (const product of products) {
+        const name = categoryOf(product);
+        sizeByCategory.set(name, (sizeByCategory.get(name) ?? 0) + 1);
+      }
+      for (const [name] of [...sizeByCategory.entries()].sort((a, b) => b[1] - a[1])) {
+        for (const product of products.filter((item) => categoryOf(item) === name).slice(0, 2)) {
+          add(product);
+        }
+        if (picked.length >= POPULAR_LIMIT) break;
+      }
+    }
+    return picked;
+  }, [products, recentIds]);
+
   const matches = useMemo(() => {
     const term = query.trim().toLowerCase();
     return products.filter((product) => {
-      if (category !== ALL_CATEGORIES && categoryOf(product) !== category) return false;
+      if (
+        category !== ALL_CATEGORIES &&
+        category !== POPULAR_KEY &&
+        categoryOf(product) !== category
+      )
+        return false;
       if (!term) return true;
       return (
         product.name.toLowerCase().includes(term) || product.sku.toLowerCase().includes(term)
@@ -61,9 +127,30 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
 
   const groups = useMemo(() => {
     const searching = query.trim().length > 0;
+    const showPopular =
+      popular.length > 0 &&
+      (category === POPULAR_KEY || (category === ALL_CATEGORIES && !searching));
+    const popularGroup = showPopular
+      ? [{ key: POPULAR_KEY, name: POPULAR_LABEL, total: popular.length, items: popular }]
+      : [];
+
+    if (category === POPULAR_KEY) {
+      const term = query.trim().toLowerCase();
+      const items = term
+        ? popular.filter(
+            (product) =>
+              product.name.toLowerCase().includes(term) ||
+              product.sku.toLowerCase().includes(term),
+          )
+        : popular;
+      return items.length > 0
+        ? [{ key: POPULAR_KEY, name: POPULAR_LABEL, total: items.length, items }]
+        : [];
+    }
     if (category !== ALL_CATEGORIES) {
       return [
         {
+          key: category,
           name: category,
           total: matches.length,
           items: matches.slice(0, searching ? SEARCH_LIMIT : CATEGORY_LIMIT),
@@ -71,13 +158,14 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
       ];
     }
     const limit = searching ? SEARCH_LIMIT : GROUP_LIMIT;
-    return categories
+    const categoryGroups = categories
       .map((name) => {
         const items = matches.filter((product) => categoryOf(product) === name);
-        return { name, total: items.length, items: items.slice(0, limit) };
+        return { key: name, name, total: items.length, items: items.slice(0, limit) };
       })
       .filter((group) => group.total > 0);
-  }, [matches, category, categories, query]);
+    return [...popularGroup, ...categoryGroups];
+  }, [matches, category, categories, query, popular]);
 
   const openPicker = () => {
     setQuery('');
@@ -104,6 +192,16 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
   }, [open]);
 
   const pick = (productId: string) => {
+    const next = [productId, ...recentIds.filter((id) => id !== productId)].slice(
+      0,
+      RECENT_LIMIT,
+    );
+    setRecentIds(next);
+    try {
+      window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* ذخیره‌سازی محلی در دسترس نیست */
+    }
     onChange(productId);
     setOpen(false);
   };
@@ -198,6 +296,15 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
                 >
                   همه
                 </button>
+                {popular.length > 0 && (
+                  <button
+                    type="button"
+                    className={chipClass(category === POPULAR_KEY)}
+                    onClick={() => setCategory(POPULAR_KEY)}
+                  >
+                    {POPULAR_LABEL}
+                  </button>
+                )}
                 {categories.map((name) => (
                   <button
                     key={name}
@@ -215,7 +322,7 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
                   <p className="muted px-3 py-4 text-center text-xs">کالایی با این عبارت پیدا نشد.</p>
                 ) : (
                   groups.map((group) => (
-                    <div key={group.name}>
+                    <div key={group.key}>
                       <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y border-line bg-surface-2 px-3 py-1 text-[10px] font-semibold text-steel-600 first:border-t-0">
                         <span>
                           {formatPersianText(group.name)} ·{' '}
@@ -246,6 +353,11 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
                           <span className="block truncate">{formatPersianText(product.name)}</span>
                           <span className="muted numeric mt-0.5 block text-[10px]" dir="ltr">
                             {toPersianDigits(product.sku)}
+                            {group.key === POPULAR_KEY && (
+                              <span className="mr-2 font-sans" dir="rtl">
+                                {formatPersianText(categoryOf(product))}
+                              </span>
+                            )}
                           </span>
                         </button>
                       ))}

@@ -11,7 +11,7 @@ export default async function NewInvoicePage() {
   await ensureProductCategories();
   const company = await getCompanySettings();
 
-  const [customers, products, categories] = await Promise.all([
+  const [customers, products, categories, quotedItems] = await Promise.all([
     prisma.customer.findMany({
       orderBy: { name: 'asc' },
       select: {
@@ -48,9 +48,16 @@ export default async function NewInvoicePage() {
       orderBy: { sortOrder: 'asc' },
       select: { id: true, name: true, sortOrder: true },
     }),
+    // تعداد استفادهٔ هر کالا در پیش‌فاکتورها: مبنای فهرست «پرتقاضا» در انتخاب‌گر
+    prisma.quotationItem.findMany({ select: { productId: true } }),
   ]);
 
   const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const usageByProduct = new Map<string, number>();
+  for (const item of quotedItems) {
+    if (!item.productId) continue;
+    usageByProduct.set(item.productId, (usageByProduct.get(item.productId) ?? 0) + 1);
+  }
 
   return (
     <InvoiceEditor
@@ -63,6 +70,7 @@ export default async function NewInvoicePage() {
           weightPerUnitKg: product.weightPerUnitKg.toString(),
           categoryName: category?.name ?? null,
           categorySortOrder: category?.sortOrder ?? null,
+          usageCount: usageByProduct.get(product.id) ?? 0,
         };
       })}
       defaults={{
