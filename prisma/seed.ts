@@ -82,7 +82,7 @@ async function main() {
         unit: product.unit,
         weightPerUnitKg: 0,
         unitPrice: product.unitPrice,
-        description: product.description ?? null,
+        description: null,
       },
       update: {},
     });
@@ -117,7 +117,7 @@ async function main() {
           unit: product.unit,
           weightPerUnitKg: 0,
           unitPrice: product.unitPrice,
-          description: MARKET_PRICE_NOTE,
+          description: null,
         };
         return prisma.product.upsert({
           where: { sku: product.sku },

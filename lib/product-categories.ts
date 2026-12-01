@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db';
-import { MARKET_PRODUCTS } from '@/lib/catalog-seed';
+import { MARKET_PRODUCTS, MARKET_PRICE_NOTE } from '@/lib/catalog-seed';
 
 /**
  * اتصال کالاهای بدون دسته (یا با شناسهٔ دستهٔ ناموجود) به دستهٔ خودشان.
@@ -190,6 +190,28 @@ async function repairProductCategories(): Promise<number> {
   if (pruned > 0) {
     console.warn(`[categories] ${pruned} empty legacy category row(s) removed`);
   }
+
+  // حذف توضیحات اضافه (یادداشت‌های قیمت خودکار) از کالاها
+  try {
+    const result = await prisma.product.updateMany({
+      where: {
+        description: {
+          in: [
+            MARKET_PRICE_NOTE,
+            'قیمت پایه بر اساس پیش‌فاکتور ۰۰g۱۶۵ (۱۴۰۵/۰۹/۰۷)',
+            'قیمت بازار — تاریخ ۱۴۰۵/۰۹/۰۹',
+          ],
+        },
+      },
+      data: { description: null },
+    });
+    if (result.count > 0) {
+      console.warn(`[categories] ${result.count} auto-generated product description(s) removed`);
+    }
+  } catch (error) {
+    console.error('[categories] removing auto-generated descriptions failed', error);
+  }
+
   return repaired;
 }
 

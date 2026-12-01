@@ -289,11 +289,6 @@ export function ProductsView({
                 <tr key={product.id}>
                   <td className="font-semibold">
                     {formatPersianText(product.name)}
-                    {product.description && (
-                      <div className="muted mt-0.5 max-w-[220px] truncate text-[11px] font-normal">
-                        {formatPersianText(product.description)}
-                      </div>
-                    )}
                   </td>
                   <td className="numeric" dir="ltr">
                     {toPersianDigits(product.sku)}

@@ -169,7 +169,7 @@ async function ensureMarketCatalog(client, catalogFile, log = () => {}) {
         item.sub ?? null,
         item.unit ?? 'KILOGRAM',
         String(item.unitPrice ?? 0),
-        PRICE_NOTE,
+        null,
       );
     });
 
