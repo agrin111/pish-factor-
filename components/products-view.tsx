@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Download, Layers, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
   deleteCategoryAction,
+  deleteEmptyCategoriesAction,
   deleteProductAction,
   saveCategoryAction,
   saveProductAction,
@@ -85,12 +86,17 @@ export function ProductsView({
     deleteCategoryAction,
     initialActionState,
   );
+  const [deleteEmptyState, deleteEmptyAction] = useActionState(
+    deleteEmptyCategoriesAction,
+    initialActionState,
+  );
   const [toggleState, toggleAction] = useActionState(toggleProductActiveAction, initialActionState);
   const [deleteState, deleteAction] = useActionState(deleteProductAction, initialActionState);
 
   const [dismissedSave, setDismissedSave] = useState(initialActionState);
   const [dismissedCategory, setDismissedCategory] = useState(initialActionState);
   const [dismissedDeleteCategory, setDismissedDeleteCategory] = useState(initialActionState);
+  const [dismissedDeleteEmpty, setDismissedDeleteEmpty] = useState(initialActionState);
   const [dismissedDelete, setDismissedDelete] = useState(initialActionState);
 
   const visibleState = state !== dismissedSave ? state : initialActionState;
@@ -98,6 +104,14 @@ export function ProductsView({
     categoryState !== dismissedCategory ? categoryState : initialActionState;
   const visibleDeleteCategoryState =
     deleteCategoryState !== dismissedDeleteCategory ? deleteCategoryState : initialActionState;
+  const visibleDeleteEmptyState =
+    deleteEmptyState !== dismissedDeleteEmpty ? deleteEmptyState : initialActionState;
+  // دسته‌های بدون کالا در فیلتر نمایش داده نمی‌شوند؛ فقط اگر در حال حاضر انتخاب شده باشند.
+  // کلیک روی چنین دسته‌ای لیست خالی نشان می‌داد و به نظر می‌رسید که دسته‌بندی کار نمی‌کند.
+  const filterCategories = categories.filter(
+    (category) => category.productCount > 0 || category.id === categoryFilter,
+  );
+  const emptyCategories = categories.filter((category) => category.productCount === 0);
   const visibleDeleteState = deleteState !== dismissedDelete ? deleteState : initialActionState;
 
   useEffect(() => {
@@ -117,11 +131,11 @@ export function ProductsView({
   }, [categoryState, router]);
 
   useEffect(() => {
-    if (deleteCategoryState.ok) {
+    if (deleteCategoryState.ok || deleteEmptyState.ok) {
       setEditingCategory(null);
       router.refresh();
     }
-  }, [deleteCategoryState, router]);
+  }, [deleteCategoryState, deleteEmptyState, router]);
 
   useEffect(() => {
     if (toggleState.ok || deleteState.ok) {
@@ -176,6 +190,7 @@ export function ProductsView({
               onClick={() => {
                 setDismissedCategory(categoryState);
                 setDismissedDeleteCategory(deleteCategoryState);
+                setDismissedDeleteEmpty(deleteEmptyState);
                 setEditingCategory(null);
                 setCategoryOpen(true);
               }}
@@ -221,7 +236,7 @@ export function ProductsView({
           aria-label="فیلتر دسته‌بندی"
         >
           <option value="">همه دسته‌بندی‌ها</option>
-          {categories.map((category) => (
+          {filterCategories.map((category) => (
             <option key={category.id} value={category.id}>
               {category.name}
             </option>
@@ -676,6 +691,15 @@ export function ProductsView({
               {visibleDeleteCategoryState.message}
             </div>
           )}
+          {visibleDeleteEmptyState.message && (
+            <div
+              className={`rounded-lg border p-2.5 text-xs ${
+                visibleDeleteEmptyState.ok ? 'alert-success' : 'alert-danger'
+              }`}
+            >
+              {visibleDeleteEmptyState.message}
+            </div>
+          )}
           <div>
             <label className="label" htmlFor="cat-name">
               نام دسته‌بندی *
@@ -728,7 +752,36 @@ export function ProductsView({
 
         {categories.length > 0 && (
           <div className="mt-4 border-t border-line pt-3">
-            <h4 className="mb-2 text-xs font-semibold">دسته‌بندی‌های موجود ({formatNumber(categories.length, 0)})</h4>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-semibold">
+                دسته‌بندی‌های موجود ({formatNumber(categories.length, 0)})
+                {emptyCategories.length > 0 && (
+                  <span className="muted ms-1 font-normal">
+                    — {formatNumber(emptyCategories.length, 0)} بدون کالا
+                  </span>
+                )}
+              </h4>
+              {emptyCategories.length > 0 && (
+                <form action={deleteEmptyAction}>
+                  <button
+                    type="submit"
+                    className="btn btn-ghost btn-sm !text-danger"
+                    onClick={(event) => {
+                      if (
+                        !window.confirm(
+                          `${formatNumber(emptyCategories.length, 0)} دسته‌بندی بدون کالا حذف شود؟`,
+                        )
+                      ) {
+                        event.preventDefault();
+                      }
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    حذف دسته‌های خالی
+                  </button>
+                </form>
+              )}
+            </div>
             <ul className="max-h-60 divide-y divide-line overflow-y-auto text-xs">
               {categories.map((category) => (
                 <li key={category.id} className="flex items-center justify-between gap-2 py-2">

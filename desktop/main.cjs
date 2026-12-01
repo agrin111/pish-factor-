@@ -251,8 +251,16 @@ async function applyMigrations(client) {
   }
 }
 
-/** افزودن دسته‌بندی‌های پیش‌فرض کالا بدون تداخل با دسته‌های قبلی */
+/**
+ * افزودن دسته‌بندی‌های پیش‌فرض قدیمی، فقط وقتی هیچ دسته‌ای وجود ندارد؛
+ * پیش از این در هر اجرا اضافه می‌شد و دسته‌های خالی/تکراری می‌ساخت.
+ */
 async function ensureDefaultCategories(client) {
+  const { rows: existing } = await client.query(
+    'SELECT count(*)::int AS count FROM "ProductCategory"',
+  );
+  if (existing[0].count > 0) return;
+
   const defaultCategories = [
     ['cat_building_materials', 'مصالح ساختمانی', 1],
     ['cat_building_iron', 'آهن آلات ساختمانی', 2],
@@ -318,8 +326,6 @@ async function seedFirstRun(client) {
      VALUES (1, 'شرکت آهن آگرین', 'TOMAN', 10, false, 7, 'AG', now())
      ON CONFLICT (id) DO NOTHING`,
   );
-
-  await ensureDefaultCategories(client);
 
   const { rows } = await client.query('SELECT count(*)::int AS count FROM "User"');
   if (rows[0].count > 0) return false;
@@ -410,6 +416,12 @@ async function startDatabase(config) {
     } catch (catalogError) {
       // کاتالوگ نباید باز شدن برنامه را متوقف کند
       log('بارگذاری کاتالوگ بازار ناموفق بود:', catalogError?.message || String(catalogError));
+    }
+    try {
+      // فقط اگر حتی یک دسته هم ساخته نشد (مثلاً کاتالوگ در دسترس نبود)
+      await ensureDefaultCategories(client);
+    } catch (defaultsError) {
+      log('ساخت دسته‌های پیش‌فرض ناموفق بود:', defaultsError?.message || String(defaultsError));
     }
     try {
       await logCategoryDiagnostics(client, log);

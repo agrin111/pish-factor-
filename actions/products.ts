@@ -278,3 +278,46 @@ export async function deleteCategoryAction(
     return fail('حذف دسته‌بندی با خطا مواجه شد.');
   }
 }
+
+/** حذف یک‌جای دسته‌بندی‌های خالی (بدون کالا) — مرتب‌سازی فهرست دسته‌ها */
+export async function deleteEmptyCategoriesAction(
+  _prev: ActionState,
+  _formData: FormData,
+): Promise<ActionState> {
+  const user = await assertAdmin().catch(() => null);
+  if (!user) return fail('دسترسی غیرمجاز.');
+
+  try {
+    const categories = await prisma.productCategory.findMany({
+      select: { id: true, name: true },
+    });
+
+    const empty: { id: string; name: string }[] = [];
+    for (const category of categories) {
+      const count = await prisma.product.count({ where: { categoryId: category.id } });
+      if (count === 0) empty.push({ id: String(category.id), name: String(category.name) });
+    }
+
+    if (empty.length === 0) return success('دستهٔ خالی برای حذف وجود ندارد.');
+
+    await prisma.productCategory.deleteMany({
+      where: { id: { in: empty.map((category) => category.id) } },
+    });
+    await logAudit({
+      actorId: user.id,
+      actorName: user.fullName,
+      action: 'CATEGORY_DELETE',
+      entityType: 'category',
+      entityId: 'empty-categories',
+      summary: `حذف ${empty.length} دسته‌بندی خالی: ${empty
+        .map((category) => `«${category.name}»`)
+        .join('، ')}`,
+      ipAddress: await getClientIp(),
+    });
+    revalidatePath('/products');
+    return success(`${empty.length} دسته‌بندی خالی حذف شد.`);
+  } catch (error) {
+    console.error('deleteEmptyCategories failed', error);
+    return fail('حذف دسته‌های خالی با خطا مواجه شد.');
+  }
+}

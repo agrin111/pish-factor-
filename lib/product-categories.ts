@@ -21,6 +21,32 @@ declare global {
 
 const CHUNK_SIZE = 500;
 
+/**
+ * نام و شناسهٔ دسته‌هایی که برنامه در نسخه‌های اولیه خودش می‌ساخت. کالاهای کاتالوگ
+ * زیر دسته‌های «انواع ورق»، «انواع لوله» و… می‌روند و این دسته‌های قدیمی بدون کالا
+ * می‌مانند؛ برای همین در فهرست فیلتر دسته‌ها به‌صورت گزینه‌های خالی دیده می‌شوند.
+ * فقط و فقط وقتی حذف می‌شوند که هیچ کالایی نداشته باشند.
+ */
+const LEGACY_DEFAULT_CATEGORY_NAMES = [
+  'مصالح ساختمانی',
+  'آهن آلات ساختمانی',
+  'ابزار آلات ساختمانی',
+  'تاسیسات',
+  'آلیاژی',
+];
+const LEGACY_DEFAULT_CATEGORY_IDS = [
+  'cat-1',
+  'cat-2',
+  'cat-3',
+  'cat-4',
+  'cat-5',
+  'cat_building_materials',
+  'cat_building_iron',
+  'cat_building_tools',
+  'cat_facilities',
+  'cat_alloy',
+];
+
 /** کلید مقایسهٔ کد کالا (حذف فاصله و یکسان‌سازی حروف لاتین) */
 function skuKey(value: unknown): string {
   return String(value ?? '').trim().toUpperCase();
@@ -102,6 +128,17 @@ async function repairProductCategories(): Promise<number> {
     else idsByCategory.set(categoryId, [String(product.id)]);
   }
 
+  // شمارش کالاهای هر دسته پس از ترمیم: کالاهای دست‌نخورده + کالاهای تازه‌وصل‌شده
+  const countByCategory = new Map<string, number>();
+  for (const product of products) {
+    const currentId = product.categoryId ? String(product.categoryId) : '';
+    if (!currentId || !validCategoryIds.has(currentId)) continue;
+    countByCategory.set(currentId, (countByCategory.get(currentId) ?? 0) + 1);
+  }
+  for (const [categoryId, ids] of idsByCategory) {
+    countByCategory.set(categoryId, (countByCategory.get(categoryId) ?? 0) + ids.length);
+  }
+
   let repaired = 0;
   for (const [categoryId, ids] of idsByCategory) {
     repaired += await applyCategory(categoryId, ids);
@@ -110,7 +147,37 @@ async function repairProductCategories(): Promise<number> {
   if (repaired > 0) {
     console.warn(`[categories] ${repaired} product(s) attached to their catalog category`);
   }
+
+  const pruned = await pruneEmptyDefaultCategories(categories, countByCategory);
+  if (pruned > 0) {
+    console.warn(`[categories] ${pruned} empty default category row(s) removed`);
+  }
   return repaired;
+}
+
+/** حذف دسته‌های پیش‌فرض قدیمی که هیچ کالایی ندارند (فقط همین دسته‌ها، نه دسته‌های کاربر) */
+async function pruneEmptyDefaultCategories(
+  categories: { id: unknown; name: unknown }[],
+  countByCategory: Map<string, number>,
+): Promise<number> {
+  const legacyNameKeys = new Set(LEGACY_DEFAULT_CATEGORY_NAMES.map(nameKey));
+  const legacyIds = new Set(LEGACY_DEFAULT_CATEGORY_IDS);
+  const ids = categories
+    .filter(
+      (category) =>
+        legacyIds.has(String(category.id)) || legacyNameKeys.has(nameKey(category.name)),
+    )
+    .filter((category) => (countByCategory.get(String(category.id)) ?? 0) === 0)
+    .map((category) => String(category.id));
+  if (ids.length === 0) return 0;
+
+  try {
+    const result = await prisma.productCategory.deleteMany({ where: { id: { in: ids } } });
+    return result?.count ?? ids.length;
+  } catch (error) {
+    console.error('[categories] pruning empty default categories failed', error);
+    return 0;
+  }
 }
 
 /**
