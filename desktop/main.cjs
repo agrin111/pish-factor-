@@ -271,6 +271,46 @@ async function ensureDefaultCategories(client) {
   }
 }
 
+/**
+ * خلاصهٔ دسته‌بندی را در desktop.log ثبت می‌کند تا در صورت خالی بودن دسته‌ها
+ * یا ماندن کالاها بدون دسته، کاربر همان بخش لاگ را ارسال کند.
+ */
+async function logCategoryDiagnostics(client, log) {
+  const { rows: categoryRows } = await client.query(
+    `SELECT c.id, c.name, c."sortOrder", count(p.id)::int AS products
+       FROM "ProductCategory" c
+       LEFT JOIN "Product" p ON p."categoryId" = c.id
+      GROUP BY c.id, c.name, c."sortOrder"
+      ORDER BY c."sortOrder" ASC, c.name ASC`,
+  );
+  const { rows: orphanRows } = await client.query(
+    `SELECT p.sku, p.name
+       FROM "Product" p
+      WHERE p."categoryId" IS NULL
+         OR NOT EXISTS (SELECT 1 FROM "ProductCategory" c WHERE c.id = p."categoryId")
+      ORDER BY p.sku ASC`,
+  );
+
+  const totalProducts = categoryRows.reduce((sum, row) => sum + Number(row.products), 0);
+  const empty = categoryRows.filter((row) => Number(row.products) === 0);
+
+  log('===== گزارش دسته‌بندی (این بخش را برای پشتیبانی ارسال کنید) =====');
+  log(
+    `جمع‌بندی: ${categoryRows.length} دسته، ${totalProducts} کالا، ` +
+      `${orphanRows.length} کالای بدون دسته، ${empty.length} دستهٔ خالی`,
+  );
+  for (const row of empty) {
+    log(`دستهٔ خالی: «${row.name}» | شناسه: ${row.id} | ترتیب: ${row.sortOrder}`);
+  }
+  for (const row of orphanRows.slice(0, 20)) {
+    log(`کالای بدون دسته: ${row.sku} | ${row.name}`);
+  }
+  if (orphanRows.length > 20) {
+    log(`… و ${orphanRows.length - 20} کالای دیگر بدون دسته`);
+  }
+  log('===== پایان گزارش دسته‌بندی =====');
+}
+
 /** ایجاد تنظیمات پیش‌فرض شرکت و اولین حساب مدیر. */
 async function seedFirstRun(client) {
   await client.query(
@@ -370,6 +410,11 @@ async function startDatabase(config) {
     } catch (catalogError) {
       // کاتالوگ نباید باز شدن برنامه را متوقف کند
       log('بارگذاری کاتالوگ بازار ناموفق بود:', catalogError?.message || String(catalogError));
+    }
+    try {
+      await logCategoryDiagnostics(client, log);
+    } catch (reportError) {
+      log('تهیهٔ گزارش دسته‌بندی ناموفق بود:', reportError?.message || String(reportError));
     }
   } finally {
     await client.end();

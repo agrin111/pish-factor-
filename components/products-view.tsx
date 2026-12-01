@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Layers, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Download, Layers, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
   deleteCategoryAction,
   deleteProductAction,
@@ -633,6 +633,21 @@ export function ProductsView({
           setEditingCategory(null);
         }}
       >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-2">
+          <p className="muted text-[11px] leading-relaxed">
+            اگر کالاها زیر دستهٔ خودشان دیده نمی‌شوند، گزارش دسته‌بندی را دریافت و
+            برای پشتیبانی بفرستید.
+          </p>
+          <a
+            href="/api/categories-report"
+            download
+            className="btn btn-secondary btn-sm shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            دریافت گزارش دسته‌بندی
+          </a>
+        </div>
+
         <form
           key={`${editingCategory?.id ?? 'new'}-${categoryFormKey}`}
           action={categoryAction}
