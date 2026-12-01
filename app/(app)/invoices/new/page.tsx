@@ -2,11 +2,13 @@ import { prisma } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { getCompanySettings } from '@/lib/settings';
 import { InvoiceEditor } from '@/components/invoice-editor';
+import { ensureProductCategories } from '@/lib/product-categories';
 
 export const dynamic = 'force-dynamic';
 
 export default async function NewInvoicePage() {
   await requireUser();
+  await ensureProductCategories();
   const company = await getCompanySettings();
 
   const [customers, products, categories] = await Promise.all([

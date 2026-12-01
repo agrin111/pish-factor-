@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { ProductsView } from '@/components/products-view';
 import { getCompanySettings } from '@/lib/settings';
+import { ensureProductCategories } from '@/lib/product-categories';
 import type { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +22,7 @@ export default async function ProductsPage({
   searchParams: Promise<ProductsSearchParams>;
 }) {
   const user = await requireUser();
+  await ensureProductCategories();
   const company = await getCompanySettings();
   const params = await searchParams;
 

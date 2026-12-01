@@ -4,11 +4,13 @@ import { requireUser } from '@/lib/auth';
 import { getCompanySettings } from '@/lib/settings';
 import { InvoiceEditor } from '@/components/invoice-editor';
 import { formatJalali } from '@/lib/jalali';
+import { ensureProductCategories } from '@/lib/product-categories';
 
 export const dynamic = 'force-dynamic';
 
 export default async function EditInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
+  await ensureProductCategories();
   const { id } = await params;
   const company = await getCompanySettings();
 

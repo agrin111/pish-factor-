@@ -535,6 +535,18 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
     count: async (args?: { where?: Row }) => {
       return store[table].filter((r) => matchesWhere(r, args?.where)).length;
     },
+    updateMany: async (args: { where?: Row; data: Row }) => {
+      const rows = store[table].filter((r) => matchesWhere(r, args?.where));
+      const now = new Date();
+      for (const row of rows) {
+        for (const [key, value] of Object.entries(args.data)) {
+          if (value !== undefined) row[key] = value;
+        }
+        row.updatedAt = now;
+      }
+      if (rows.length > 0) persistMockStore(store);
+      return { count: rows.length };
+    },
     create: async (args: { data: Row; include?: Row }) => {
       const now = new Date();
       const rawData = { ...args.data };
