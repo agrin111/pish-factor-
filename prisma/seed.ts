@@ -14,17 +14,10 @@ import {
   MARKET_PRODUCTS,
   REAL_COMPANY_PROFILE,
   REAL_INVOICE_PRODUCTS,
+  catalogCategoryForProductName,
 } from '../lib/catalog-seed';
 
 const prisma = new PrismaClient();
-
-const CATEGORIES = [
-  { name: 'مصالح ساختمانی', sortOrder: 1 },
-  { name: 'آهن آلات ساختمانی', sortOrder: 2 },
-  { name: 'ابزار آلات ساختمانی', sortOrder: 3 },
-  { name: 'تاسیسات', sortOrder: 4 },
-  { name: 'آلیاژی', sortOrder: 5 },
-];
 
 async function main() {
   const username = (process.env.SEED_ADMIN_USERNAME ?? 'admin').toLowerCase();
@@ -56,18 +49,22 @@ async function main() {
     console.log(`• کاربر «${username}» از قبل وجود دارد.`);
   }
 
-  for (const category of CATEGORIES) {
+  // دسته‌های کاتالوگ پیش از کالاها ساخته می‌شوند تا کالاها به دستهٔ درست خود
+  // وصل شوند (نه به دسته‌های قدیمی «مصالح ساختمانی» و «آهن آلات ساختمانی»).
+  for (const category of MARKET_CATEGORIES) {
     await prisma.productCategory.upsert({
       where: { name: category.name },
       create: category,
       update: {},
     });
   }
-  console.log('✓ دسته‌بندی‌های کالا آماده است.');
+  console.log(`✓ ${MARKET_CATEGORIES.length} دسته‌بندی کالا آماده است.`);
 
-  const steelCategory = await prisma.productCategory.findUnique({
-    where: { name: 'آهن آلات ساختمانی' },
+  const marketCategories = await prisma.productCategory.findMany({
+    where: { name: { in: MARKET_CATEGORIES.map((category) => category.name) } },
+    select: { id: true, name: true },
   });
+  const categoryIdByName = new Map(marketCategories.map((category) => [category.name, category.id]));
 
   for (const product of REAL_INVOICE_PRODUCTS) {
     await prisma.product.upsert({
@@ -75,7 +72,7 @@ async function main() {
       create: {
         sku: product.sku,
         name: product.name,
-        categoryId: steelCategory?.id ?? null,
+        categoryId: categoryIdByName.get(catalogCategoryForProductName(product.name)) ?? null,
         specs: product.specs ?? null,
         size: product.size ?? null,
         length: product.length ?? null,
@@ -89,22 +86,7 @@ async function main() {
   }
   console.log(`✓ ${REAL_INVOICE_PRODUCTS.length} قلم کالای کاتالوگ آماده است.`);
 
-  // کاتالوگ کامل بازار: دسته‌بندی‌ها و کالاهای روز در همان فیلدهای استاندارد کالا
-  for (const category of MARKET_CATEGORIES) {
-    await prisma.productCategory.upsert({
-      where: { name: category.name },
-      create: category,
-      update: {},
-    });
-  }
-  console.log(`✓ ${MARKET_CATEGORIES.length} دسته‌بندی کالای بازار آماده است.`);
-
-  const marketCategories = await prisma.productCategory.findMany({
-    where: { name: { in: MARKET_CATEGORIES.map((category) => category.name) } },
-    select: { id: true, name: true },
-  });
-  const categoryIdByName = new Map(marketCategories.map((category) => [category.name, category.id]));
-
+  // کاتالوگ کامل بازار: کالاهای روز در همان فیلدهای استاندارد کالا
   const CHUNK_SIZE = 100;
   for (let index = 0; index < MARKET_PRODUCTS.length; index += CHUNK_SIZE) {
     const chunk = MARKET_PRODUCTS.slice(index, index + CHUNK_SIZE);

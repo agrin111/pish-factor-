@@ -62,6 +62,13 @@ const CATEGORY_ALIASES: { from: string; to: string }[] = [
   { from: 'ورق', to: 'انواع ورق' },
   { from: 'لوله', to: 'انواع لوله' },
   { from: 'تیر آهن', to: 'تیرآهن' },
+  // ادغام دسته‌های کم‌حجم در دستهٔ اصلی خودشان تا فهرست کوتاه‌تر و کاربردی‌تر شود.
+  { from: 'سیم جوش', to: 'الکترود و سیم جوش' },
+  { from: 'الکترود', to: 'الکترود و سیم جوش' },
+  { from: 'سیم مفتول استیل', to: 'محصولات مفتولی' },
+  { from: 'سیم خاردار', to: 'محصولات مفتولی' },
+  { from: 'زیگزاگ تیرچه', to: 'سایر محصولات فولادی' },
+  { from: 'ریل', to: 'سایر محصولات فولادی' },
 ];
 const COMBINED_CATEGORY_ALIASES: {
   from: string;
@@ -103,6 +110,11 @@ function nameKey(value: unknown): string {
     .trim();
 }
 
+/** نسخهٔ قابل‌استفادهٔ کلید نام در سایر ماژول‌ها (اکشن‌ها). */
+export function categoryNameKey(value: unknown): string {
+  return nameKey(value);
+}
+
 async function applyCategory(categoryId: string, ids: string[]): Promise<number> {
   let updated = 0;
   for (let start = 0; start < ids.length; start += CHUNK_SIZE) {
@@ -139,12 +151,21 @@ async function repairProductCategories(): Promise<number> {
   if (categories.length === 0) return 0;
 
   const validCategoryIds = new Set(categories.map((category) => String(category.id)));
+  const categoryNameById = new Map<string, string>();
   const categoryIdByName = new Map<string, string>();
   for (const category of categories) {
+    const id = String(category.id);
     const key = nameKey(category.name);
+    categoryNameById.set(id, category.name);
     if (!key || categoryIdByName.has(key)) continue;
-    categoryIdByName.set(key, String(category.id));
+    categoryIdByName.set(key, id);
   }
+
+  // دسته‌های پیش‌فرض قدیمی که کالاهایشان باید به دستهٔ واقعی کاتالوگ منتقل شود.
+  const legacyIds = new Set(LEGACY_DEFAULT_CATEGORY_IDS);
+  const legacyNameKeys = new Set(LEGACY_DEFAULT_CATEGORY_NAMES.map(nameKey));
+  const isLegacyCategory = (categoryId: string) =>
+    legacyIds.has(categoryId) || legacyNameKeys.has(nameKey(categoryNameById.get(categoryId)));
 
   const categoryBySku = new Map<string, string>();
   const categoryByName = new Map<string, string>();
@@ -159,8 +180,9 @@ async function repairProductCategories(): Promise<number> {
   const idsByCategory = new Map<string, string[]>();
   for (const product of products) {
     const currentId = product.categoryId ? String(product.categoryId) : '';
-    // دستهٔ معتبر و موجود دست‌نخورده می‌ماند (ویرایش دستی کاربر)
-    if (currentId && validCategoryIds.has(currentId)) continue;
+    // دستهٔ معتبر و موجود دست‌نخورده می‌ماند (ویرایش دستی کاربر)، مگر اینکه
+    // دستهٔ قدیمی پیش‌فرض باشد؛ آن‌وقت کالا به دستهٔ درست کاتالوگ منتقل می‌شود.
+    if (currentId && validCategoryIds.has(currentId) && !isLegacyCategory(currentId)) continue;
     const categoryId =
       categoryBySku.get(skuKey(product.sku)) ?? categoryByName.get(nameKey(product.name));
     if (!categoryId) continue;
@@ -388,6 +410,44 @@ async function pruneUnneededCategories(): Promise<number> {
     console.error('[categories] pruning empty legacy categories failed', error);
     return 0;
   }
+}
+
+/** آیا این نام یکی از دسته‌های ثابت کاتالوگ است؟ (نباید خودکار حذف شود) */
+export function isCatalogCategoryName(name: string): boolean {
+  return CATALOG_CATEGORY_KEYS.has(categoryNameKey(name));
+}
+
+/**
+ * ادغام دستی یک دسته در دستهٔ دیگر: همهٔ کالاها منتقل می‌شوند و دستهٔ مبدأ فقط
+ * وقتی حذف می‌شود که هیچ کالایی در آن نمانده باشد. تعداد کالاهای منتقل‌شده را
+ * برمی‌گرداند. برای ادغام دسته‌های تکراری/هم‌رسته از رابط مدیریت دسته‌ها.
+ */
+export async function mergeCategoryInto(sourceId: string, targetId: string): Promise<number> {
+  if (!sourceId || !targetId || sourceId === targetId) return 0;
+
+  const products = await prisma.product.findMany({
+    where: { categoryId: sourceId },
+    select: { id: true },
+  });
+  const ids = products.map((product) => String(product.id));
+
+  let moved = 0;
+  if (ids.length > 0) {
+    moved = await applyCategory(targetId, ids);
+    // اگر انتقال کامل نشد، دستهٔ مبدأ حذف نمی‌شود تا کالا بی‌دسته نشود.
+    if (moved < ids.length) return moved;
+  }
+
+  try {
+    const remaining = await prisma.product.count({ where: { categoryId: sourceId } });
+    if (remaining === 0) {
+      await prisma.productCategory.delete({ where: { id: sourceId } });
+    }
+  } catch (error) {
+    console.error('[categories] removing merged category row failed', error);
+  }
+
+  return moved;
 }
 
 /**

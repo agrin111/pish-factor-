@@ -64,10 +64,35 @@ export const MARKET_PRICE_NOTE = `قیمت روز بازار (بدون احتس�
 /** کل کالاهای بازار با قیمت ریالی روز، آمادهٔ درج در کاتالوگ سامانه. */
 export const MARKET_PRODUCTS: MarketCatalogItem[] = MARKET_CATALOG.items;
 
-/** دسته‌بندی‌های استخراج‌شده از همان کاتالوگ، برای فیلتر کالاها در سامانه. */
-export const MARKET_CATEGORIES = [...new Set(MARKET_PRODUCTS.map((product) => product.category))].map(
-  (name, index) => ({ name, sortOrder: 10 + index }),
-);
+/**
+ * دسته‌بندی‌های استخراج‌شده از همان کاتالوگ، برای فیلتر کالاها در سامانه.
+ * ترتیب نمایش بر اساس تعداد کالا است تا دسته‌های پرکاربرد همیشه بالای فهرست
+ * انتخاب‌گر و فیلتر باشند.
+ */
+export const MARKET_CATEGORIES = (() => {
+  const countByCategory = new Map<string, number>();
+  for (const product of MARKET_PRODUCTS) {
+    countByCategory.set(product.category, (countByCategory.get(product.category) ?? 0) + 1);
+  }
+  return [...countByCategory.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fa'))
+    .map(([name], index) => ({ name, sortOrder: 10 + index }));
+})();
+
+/**
+ * دستهٔ کاتالوگی متناسب با نام یک کالا. برای کالاهایی که از قبل دستهٔ مشخصی
+ * ندارند (مثل رد��ف‌های پیش‌فاکتور واقعی) تا به‌جای دستهٔ قدیمی «آهن آلات
+ * ساختمانی» زیر دستهٔ درست خودشان قرار بگیرند.
+ */
+export function catalogCategoryForProductName(name: string): string {
+  const text = String(name ?? '');
+  if (text.includes('ناودانی')) return 'ناودانی';
+  if (text.includes('نبشی')) return 'نبشی';
+  if (text.includes('تیرآهن') || text.includes('تیر آهن')) return 'تیرآهن';
+  if (text.includes('میلگرد')) return 'میلگرد';
+  if (text.includes('ورق') || text.includes('تسمه')) return 'انواع ورق';
+  return 'سایر محصولات فولادی';
+}
 
 /** ردیف‌های کالای همان پیش‌فاکتور واقعی، با قیمت واحد ریالی. */
 export const REAL_INVOICE_PRODUCTS: SeedProduct[] = [

@@ -7,6 +7,7 @@ import {
   deleteCategoryAction,
   deleteEmptyCategoriesAction,
   deleteProductAction,
+  mergeCategoryAction,
   saveCategoryAction,
   saveProductAction,
   toggleProductActiveAction,
@@ -79,6 +80,8 @@ export function ProductsView({
   const [editingCategory, setEditingCategory] = useState<CategoryRow | null>(null);
   const [categoryFormKey, setCategoryFormKey] = useState(0);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [mergeSource, setMergeSource] = useState('');
+  const [mergeTarget, setMergeTarget] = useState('');
 
   const [state, formAction] = useActionState(saveProductAction, initialActionState);
   const [categoryState, categoryAction] = useActionState(saveCategoryAction, initialActionState);
@@ -90,6 +93,7 @@ export function ProductsView({
     deleteEmptyCategoriesAction,
     initialActionState,
   );
+  const [mergeState, mergeAction] = useActionState(mergeCategoryAction, initialActionState);
   const [toggleState, toggleAction] = useActionState(toggleProductActiveAction, initialActionState);
   const [deleteState, deleteAction] = useActionState(deleteProductAction, initialActionState);
 
@@ -97,6 +101,7 @@ export function ProductsView({
   const [dismissedCategory, setDismissedCategory] = useState(initialActionState);
   const [dismissedDeleteCategory, setDismissedDeleteCategory] = useState(initialActionState);
   const [dismissedDeleteEmpty, setDismissedDeleteEmpty] = useState(initialActionState);
+  const [dismissedMerge, setDismissedMerge] = useState(initialActionState);
   const [dismissedDelete, setDismissedDelete] = useState(initialActionState);
 
   const visibleState = state !== dismissedSave ? state : initialActionState;
@@ -108,11 +113,32 @@ export function ProductsView({
     deleteEmptyState !== dismissedDeleteEmpty ? deleteEmptyState : initialActionState;
   // دسته‌های بدون کالا در فیلتر نمایش داده نمی‌شوند؛ فقط اگر در حال حاضر انتخاب شده باشند.
   // کلیک روی چنین دسته‌ای لیست خالی نشان می‌داد و به نظر می‌رسید که دسته‌بندی کار نمی‌کند.
-  const filterCategories = categories.filter(
-    (category) => category.productCount > 0 || category.id === categoryFilter,
+  const filterCategories = useMemo(
+    () =>
+      categories
+        .filter((category) => category.productCount > 0 || category.id === categoryFilter)
+        .sort(
+          (a, b) =>
+            b.productCount - a.productCount ||
+            a.sortOrder - b.sortOrder ||
+            a.name.localeCompare(b.name, 'fa'),
+        ),
+    [categories, categoryFilter],
+  );
+  // در مدیریت دسته‌ها هم دسته‌های پرکالا اول دیده می‌شوند.
+  const sortedCategories = useMemo(
+    () =>
+      [...categories].sort(
+        (a, b) =>
+          b.productCount - a.productCount ||
+          a.sortOrder - b.sortOrder ||
+          a.name.localeCompare(b.name, 'fa'),
+      ),
+    [categories],
   );
   const emptyCategories = categories.filter((category) => category.productCount === 0);
   const visibleDeleteState = deleteState !== dismissedDelete ? deleteState : initialActionState;
+  const visibleMergeState = mergeState !== dismissedMerge ? mergeState : initialActionState;
 
   useEffect(() => {
     if (state.ok) {
@@ -136,6 +162,14 @@ export function ProductsView({
       router.refresh();
     }
   }, [deleteCategoryState, deleteEmptyState, router]);
+
+  useEffect(() => {
+    if (mergeState.ok) {
+      setMergeSource('');
+      setMergeTarget('');
+      router.refresh();
+    }
+  }, [mergeState, router]);
 
   useEffect(() => {
     if (toggleState.ok || deleteState.ok) {
@@ -191,6 +225,7 @@ export function ProductsView({
                 setDismissedCategory(categoryState);
                 setDismissedDeleteCategory(deleteCategoryState);
                 setDismissedDeleteEmpty(deleteEmptyState);
+                setDismissedMerge(mergeState);
                 setEditingCategory(null);
                 setCategoryOpen(true);
               }}
@@ -238,7 +273,7 @@ export function ProductsView({
           <option value="">همه دسته‌بندی‌ها</option>
           {filterCategories.map((category) => (
             <option key={category.id} value={category.id}>
-              {category.name}
+              {category.name} — {formatNumber(category.productCount, 0)} کالا
             </option>
           ))}
         </select>
@@ -473,6 +508,7 @@ export function ProductsView({
                     onClick={() => {
                       setDismissedCategory(categoryState);
                       setDismissedDeleteCategory(deleteCategoryState);
+                      setDismissedMerge(mergeState);
                       setEditingCategory(null);
                       setCategoryOpen(true);
                     }}
@@ -745,6 +781,64 @@ export function ProductsView({
           </div>
         </form>
 
+        {categories.length > 1 && (
+          <form action={mergeAction} className="mt-4 border-t border-line pt-3">
+            <h4 className="mb-1 text-xs font-semibold">ادغام دو دسته‌بندی</h4>
+            <p className="muted mb-2 text-[11px] leading-relaxed">
+              کالاهای دستهٔ مبدأ به دستهٔ مقصد منتقل می‌شوند و دستهٔ مبدأ حذف می‌شود.
+              برای یکی‌کردن دسته‌های تکراری یا هم‌رسته از این بخش استفاده کنید.
+            </p>
+            {visibleMergeState.message && (
+              <div
+                className={`mb-2 rounded-lg border p-2.5 text-xs ${
+                  visibleMergeState.ok ? 'alert-success' : 'alert-danger'
+                }`}
+              >
+                {visibleMergeState.message}
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <select
+                name="sourceId"
+                className="select"
+                value={mergeSource}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setMergeSource(next);
+                  if (mergeTarget === next) setMergeTarget('');
+                }}
+                aria-label="دستهٔ مبدأ برای ادغام"
+              >
+                <option value="">دستهٔ مبدأ…</option>
+                {sortedCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name} — {formatNumber(category.productCount, 0)} کالا
+                  </option>
+                ))}
+              </select>
+              <select
+                name="targetId"
+                className="select"
+                value={mergeTarget}
+                onChange={(event) => setMergeTarget(event.target.value)}
+                aria-label="دستهٔ مقصد برای ادغام"
+              >
+                <option value="">دستهٔ مقصد…</option>
+                {sortedCategories
+                  .filter((category) => category.id !== mergeSource)
+                  .map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name} — {formatNumber(category.productCount, 0)} کالا
+                    </option>
+                  ))}
+              </select>
+              <SubmitButton className="btn btn-primary btn-sm" pendingLabel="...">
+                ادغام
+              </SubmitButton>
+            </div>
+          </form>
+        )}
+
         {categories.length > 0 && (
           <div className="mt-4 border-t border-line pt-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -778,7 +872,7 @@ export function ProductsView({
               )}
             </div>
             <ul className="max-h-60 divide-y divide-line overflow-y-auto text-xs">
-              {categories.map((category) => (
+              {sortedCategories.map((category) => (
                 <li key={category.id} className="flex items-center justify-between gap-2 py-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate font-medium">{category.name}</span>

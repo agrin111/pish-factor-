@@ -59,8 +59,16 @@ async function ensureMarketCatalog(client, catalogFile, log = () => {}) {
   const items = Array.isArray(catalog?.items) ? catalog.items : [];
   if (items.length === 0) return { inserted: 0, total: 0 };
 
-  // ۱) دسته‌بندی‌ها (نام دسته یکتاست؛ موجودها دست نمی‌خورند)
-  const categoryNames = [...new Set(items.map((item) => item.category).filter(Boolean))];
+  // ۱) دسته‌بندی‌ها (نام دسته یکتاست؛ موجودها دست نمی‌خورند). ترتیب بر اساس
+  // تعداد کالاست تا دسته‌های پرکاربرد بالای فهرست انتخاب‌گر قرار بگیرند.
+  const categoryCount = new Map();
+  for (const item of items) {
+    if (!item.category) continue;
+    categoryCount.set(item.category, (categoryCount.get(item.category) || 0) + 1);
+  }
+  const categoryNames = [...categoryCount.keys()].sort(
+    (a, b) => categoryCount.get(b) - categoryCount.get(a) || a.localeCompare(b, 'fa'),
+  );
   for (const [index, name] of categoryNames.entries()) {
     await client.query(
       `INSERT INTO "ProductCategory" (id, name, "sortOrder", "isActive", "createdAt", "updatedAt")

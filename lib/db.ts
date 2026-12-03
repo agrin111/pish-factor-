@@ -8,6 +8,7 @@ import {
   MARKET_PRODUCTS,
   REAL_COMPANY_PROFILE,
   REAL_INVOICE_PRODUCTS,
+  catalogCategoryForProductName,
 } from '@/lib/catalog-seed';
 
 type Row = Record<string, unknown>;
@@ -106,7 +107,8 @@ function createInitialMockStore(): MockStore {
         id: `prod-${index + 1}`,
         sku: product.sku,
         name: product.name,
-        categoryId: cat2,
+        categoryId:
+          marketCategoryIdByName.get(catalogCategoryForProductName(product.name)) ?? cat2,
         factory: null,
         specs: product.specs ?? null,
         size: product.size ?? null,

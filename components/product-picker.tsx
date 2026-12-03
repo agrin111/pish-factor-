@@ -61,15 +61,22 @@ export function ProductPicker({ products, value, onChange, ariaLabel }: ProductP
 
   const selected = value ? products.find((product) => product.id === value) : undefined;
 
+  // دسته‌های پرکالا اول می‌آیند تا کاربر برای رسیدن به کالاهای پرکاربرد
+  // مجبور به گردش در انتهای فهرست نباشد.
   const categories = useMemo(() => {
+    const count = new Map<string, number>();
     const order = new Map<string, number>();
     for (const product of products) {
       const name = categoryOf(product);
+      count.set(name, (count.get(name) ?? 0) + 1);
       if (!order.has(name)) order.set(name, product.categorySortOrder ?? 0);
     }
-    return [...order.entries()]
-      .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], 'fa'))
-      .map(([name]) => name);
+    return [...count.keys()].sort(
+      (a, b) =>
+        (count.get(b) ?? 0) - (count.get(a) ?? 0) ||
+        (order.get(a) ?? 0) - (order.get(b) ?? 0) ||
+        a.localeCompare(b, 'fa'),
+    );
   }, [products]);
 
   /** کالاهای پرتقاضا: بیشترین استفاده در پیش‌فاکتورها + آخرین انتخاب‌های کاربر */

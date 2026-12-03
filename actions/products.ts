@@ -7,6 +7,7 @@ import { logAudit } from '@/lib/audit';
 import { categorySchema, productSchema } from '@/lib/validation';
 import { fail, success, zodToState, type ActionState } from '@/lib/forms';
 import { dec } from '@/lib/money';
+import { categoryNameKey, isCatalogCategoryName, mergeCategoryInto } from '@/lib/product-categories';
 
 export async function saveProductAction(
   _prev: ActionState,
@@ -204,6 +205,18 @@ export async function saveCategoryAction(
   if (!parsed.success) return zodToState(parsed.error);
 
   try {
+    // جلوگیری از ساخت دو دسته با نام یکسان یا فقط تفاوت فاصله/ی-ك عربی.
+    const nameKey = categoryNameKey(parsed.data.name);
+    const existing = await prisma.productCategory.findMany({ select: { id: true, name: true } });
+    const clash = existing.find(
+      (category) =>
+        String(category.id) !== String(parsed.data.id ?? '') &&
+        categoryNameKey(category.name) === nameKey,
+    );
+    if (clash) {
+      return fail(`دسته‌بندی با نام مشابه «${clash.name}» از قبل وجود دارد.`);
+    }
+
     if (parsed.data.id) {
       const updated = await prisma.productCategory.update({
         where: { id: parsed.data.id },
@@ -279,6 +292,49 @@ export async function deleteCategoryAction(
   }
 }
 
+/**
+ * ادغام یک دسته در دستهٔ دیگر: همهٔ کالاها منتقل می‌شوند و دستهٔ مبدأ حذف
+ * می‌شود. برای یکی‌کردن دسته‌های تکراری یا هم‌رسته استفاده می‌شود.
+ */
+export async function mergeCategoryAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await assertAdmin().catch(() => null);
+  if (!user) return fail('دسترسی غیرمجاز.');
+
+  const sourceId = String(formData.get('sourceId') ?? '').trim();
+  const targetId = String(formData.get('targetId') ?? '').trim();
+  if (!sourceId || !targetId) return fail('دستهٔ مبدأ و مقصد را انتخاب کنید.');
+  if (sourceId === targetId) return fail('دستهٔ مبدأ و مقصد باید متفاوت باشند.');
+
+  try {
+    const [source, target] = await Promise.all([
+      prisma.productCategory.findUnique({ where: { id: sourceId } }),
+      prisma.productCategory.findUnique({ where: { id: targetId } }),
+    ]);
+    if (!source || !target) return fail('دسته‌بندی یافت نشد.');
+
+    const moved = await mergeCategoryInto(sourceId, targetId);
+    await logAudit({
+      actorId: user.id,
+      actorName: user.fullName,
+      action: 'CATEGORY_UPDATE',
+      entityType: 'category',
+      entityId: target.id,
+      summary: `ادغام دستهٔ «${source.name}» در «${target.name}» (${moved} کالا منتقل شد)`,
+      ipAddress: await getClientIp(),
+    });
+    revalidatePath('/products');
+    return success(
+      `دستهٔ «${source.name}» در «${target.name}» ادغام شد؛ ${moved} کالا منتقل شد.`,
+    );
+  } catch (error) {
+    console.error('mergeCategory failed', error);
+    return fail('ادغام دسته‌بندی با خطا مواجه شد.');
+  }
+}
+
 /** حذف یک‌جای دسته‌بندی‌های خالی (بدون کالا) — مرتب‌سازی فهرست دسته‌ها */
 export async function deleteEmptyCategoriesAction(
   _prev: ActionState,
@@ -294,6 +350,8 @@ export async function deleteEmptyCategoriesAction(
 
     const empty: { id: string; name: string }[] = [];
     for (const category of categories) {
+      // دسته‌های ثابت کاتالوگ حتی اگر موقتاً خالی باشند حذف نمی‌شوند.
+      if (isCatalogCategoryName(String(category.name))) continue;
       const count = await prisma.product.count({ where: { categoryId: category.id } });
       if (count === 0) empty.push({ id: String(category.id), name: String(category.name) });
     }
