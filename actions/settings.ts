@@ -7,6 +7,7 @@ import { logAudit } from '@/lib/audit';
 import { companySettingsSchema, letterheadUpdateSchema } from '@/lib/validation';
 import { fail, success, zodToState, type ActionState } from '@/lib/forms';
 import { dec } from '@/lib/money';
+import { getNextNumberValue, setNextNumberValue } from '@/lib/numbering';
 
 const MAX_LOGO_BYTES = 900_000;
 
@@ -51,6 +52,10 @@ export async function saveCompanySettingsAction(
     email: formData.get('email'),
     website: formData.get('website'),
     address: formData.get('address'),
+    province: formData.get('province'),
+    county: formData.get('county'),
+    city: formData.get('city'),
+    postalCode: formData.get('postalCode'),
     nationalId: formData.get('nationalId'),
     economicCode: formData.get('economicCode'),
     registrationNo: formData.get('registrationNo'),
@@ -59,11 +64,12 @@ export async function saveCompanySettingsAction(
     defaultDeliveryTerms: formData.get('defaultDeliveryTerms'),
     defaultNotes: formData.get('defaultNotes'),
     disclaimerText: formData.get('disclaimerText'),
-    currency: formData.get('currency') ?? 'TOMAN',
+    currency: formData.get('currency') ?? 'RIAL',
     defaultVatRate: formData.get('defaultVatRate') ?? 0,
     defaultIncludeVat: formData.get('defaultIncludeVat') === 'on',
     defaultValidDays: formData.get('defaultValidDays') ?? 7,
     numberPrefix: formData.get('numberPrefix'),
+    numberNext: formData.get('numberNext'),
     logoDataUrl: logoValue || undefined,
     miscCompanyName: formData.get('miscCompanyName'),
     miscSubtitle: formData.get('miscSubtitle'),
@@ -100,6 +106,10 @@ export async function saveCompanySettingsAction(
       email: parsed.data.email ?? null,
       website: parsed.data.website ?? null,
       address: parsed.data.address ?? null,
+      province: parsed.data.province ?? null,
+      county: parsed.data.county ?? null,
+      city: parsed.data.city ?? null,
+      postalCode: parsed.data.postalCode ?? null,
       nationalId: parsed.data.nationalId ?? null,
       economicCode: parsed.data.economicCode ?? null,
       registrationNo: parsed.data.registrationNo ?? null,
@@ -113,6 +123,7 @@ export async function saveCompanySettingsAction(
       defaultIncludeVat: parsed.data.defaultIncludeVat,
       defaultValidDays: parsed.data.defaultValidDays,
       numberPrefix: parsed.data.numberPrefix,
+      ...(parsed.data.numberNext ? { numberStart: parsed.data.numberNext } : {}),
       miscCompanyName: parsed.data.miscCompanyName ?? null,
       miscSubtitle: parsed.data.miscSubtitle ?? null,
       miscPhone: parsed.data.miscPhone ?? null,
@@ -147,6 +158,14 @@ export async function saveCompanySettingsAction(
         miscLogoDataUrl: removeMiscLogo ? null : miscLogo ?? undefined,
       },
     });
+
+    // «شمارهٔ بعدی» سریال اسناد (مثلاً 166 ← 00g166)
+    if (parsed.data.numberNext) {
+      const currentNext = await getNextNumberValue(parsed.data.numberPrefix, parsed.data.numberNext);
+      if (currentNext !== parsed.data.numberNext) {
+        await setNextNumberValue(parsed.data.numberPrefix, parsed.data.numberNext);
+      }
+    }
 
     await logAudit({
       actorId: admin.id,

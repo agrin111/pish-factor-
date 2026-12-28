@@ -17,6 +17,10 @@ export interface SettingsInitial {
   email: string | null;
   website: string | null;
   address: string | null;
+  province: string | null;
+  county: string | null;
+  city: string | null;
+  postalCode: string | null;
   nationalId: string | null;
   economicCode: string | null;
   registrationNo: string | null;
@@ -30,6 +34,7 @@ export interface SettingsInitial {
   defaultIncludeVat: boolean;
   defaultValidDays: number;
   numberPrefix: string;
+  numberNext: number;
   logoDataUrl: string | null;
   miscCompanyName: string | null;
   miscSubtitle: string | null;
@@ -381,7 +386,7 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
           </div>
           <div>
             <label className="label" htmlFor="numberPrefix">
-              پیش‌شماره شماره‌گذاری *
+              پیشوند شمارهٔ سریال *
             </label>
             <input
               id="numberPrefix"
@@ -392,7 +397,25 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
               onChange={(event) => setNumberPrefix(event.target.value)}
               required
             />
-            <p className="field-hint">نمونه شماره: {numberPrefix || initial.numberPrefix}-۱۴۰۵-۰۰۰۱</p>
+            <p className="field-hint" dir="ltr">
+              {`${numberPrefix || initial.numberPrefix}${initial.numberNext}`}
+            </p>
+          </div>
+          <div>
+            <label className="label" htmlFor="numberNext">
+              شمارهٔ بعدی
+            </label>
+            <input
+              id="numberNext"
+              name="numberNext"
+              className="input numeric"
+              dir="ltr"
+              inputMode="numeric"
+              defaultValue={String(initial.numberNext)}
+            />
+            <p className="field-hint">
+              سند بعدی (پیش فاکتور یا فاکتور فروش) با همین شماره صادر می‌شود؛ شمارهٔ تکراری رد می‌شود.
+            </p>
           </div>
           <div>
             <label className="label" htmlFor="phone">
@@ -496,6 +519,36 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
               className="input"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="province">
+              استان
+            </label>
+            <input id="province" name="province" className="input" defaultValue={initial.province ?? ''} />
+          </div>
+          <div>
+            <label className="label" htmlFor="county">
+              شهرستان
+            </label>
+            <input id="county" name="county" className="input" defaultValue={initial.county ?? ''} />
+          </div>
+          <div>
+            <label className="label" htmlFor="city">
+              شهر
+            </label>
+            <input id="city" name="city" className="input" defaultValue={initial.city ?? ''} />
+          </div>
+          <div>
+            <label className="label" htmlFor="postalCode">
+              کد پستی
+            </label>
+            <input
+              id="postalCode"
+              name="postalCode"
+              className="input numeric"
+              dir="ltr"
+              defaultValue={initial.postalCode ?? ''}
             />
           </div>
         </div>
@@ -741,8 +794,8 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
               value={currency}
               onChange={(event) => setCurrency(event.target.value as 'TOMAN' | 'RIAL')}
             >
-              <option value="TOMAN">تومان</option>
               <option value="RIAL">ریال</option>
+              <option value="TOMAN">تومان</option>
             </select>
           </div>
           <div>
@@ -813,13 +866,13 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
           </div>
           <div>
             <label className="label" htmlFor="defaultNotes">
-              توضیحات پیش‌فرض
+              توضیحات پیش‌فرض (شرایط شماره‌دار پایین پیش فاکتور؛ هر بند در یک خط)
             </label>
             <textarea
               id="defaultNotes"
               name="defaultNotes"
               className="textarea"
-              rows={2}
+              rows={6}
               value={defaultNotes}
               onChange={(event) => setDefaultNotes(event.target.value)}
             />

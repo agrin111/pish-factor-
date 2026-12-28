@@ -2,6 +2,7 @@ import { DatabaseBackup, ShieldAlert } from 'lucide-react';
 import { requireAdmin } from '@/lib/auth';
 import { getCompanySettings } from '@/lib/settings';
 import { SettingsForm } from '@/components/settings-form';
+import { getNextNumberValue } from '@/lib/numbering';
 import { PageHeader } from '@/components/ui/page-header';
 
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,7 @@ export const dynamic = 'force-dynamic';
 export default async function SettingsPage() {
   await requireAdmin();
   const company = await getCompanySettings();
+  const numberNext = await getNextNumberValue(company.numberPrefix, company.numberStart);
 
   return (
     <div className="space-y-4">
@@ -21,7 +23,7 @@ export default async function SettingsPage() {
         <div className="flex items-start gap-2">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            لوگو، شماره تماس، نشانی، شناسه ملی و کد اقتصادی را با اطلاعات رسمی شرکت تکمیل کنید؛ اطلاعات
+            لوگو، شماره تماس، نشانی، استان/شهر/کد پستی، شماره ثبت و کد اقتصادی را با اطلاعات رسمی شرکت تکمیل کنید؛ اطلاعات
             ساختگی در سند درج نمی‌شود.
           </p>
         </div>
@@ -40,6 +42,10 @@ export default async function SettingsPage() {
           email: company.email,
           website: company.website,
           address: company.address,
+          province: company.province,
+          county: company.county,
+          city: company.city,
+          postalCode: company.postalCode,
           nationalId: company.nationalId,
           economicCode: company.economicCode,
           registrationNo: company.registrationNo,
@@ -53,6 +59,7 @@ export default async function SettingsPage() {
           defaultIncludeVat: company.defaultIncludeVat,
           defaultValidDays: company.defaultValidDays,
           numberPrefix: company.numberPrefix,
+          numberNext,
           logoDataUrl: company.logoDataUrl,
           miscCompanyName: company.miscCompanyName,
           miscSubtitle: company.miscSubtitle,
