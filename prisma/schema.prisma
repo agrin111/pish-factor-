@@ -26,6 +26,23 @@ enum UnitType {
   METER
   SHEET
   TON
+  PIECE
+  LINEAR_METER
+  FLOOR
+  SQUARE_METER
+  SERVICE
+}
+
+/// نوع سند: پیش‌فاکتور یا فاکتور فروش (هر دو یک شمارهٔ سریال مشترک دارند)
+enum DocType {
+  PROFORMA
+  INVOICE
+}
+
+/// شرایط و نحوه فروش
+enum SaleType {
+  CASH
+  CREDIT
 }
 
 enum QuotationStatus {
@@ -82,13 +99,18 @@ model Session {
 model Customer {
   id                String       @id @default(cuid())
   name              String
-  mobile            String
+  /// موبایل اختیاری است (رشتهٔ خالی یعنی ثبت نشده)
+  mobile            String       @default("")
+  /// تلفن / نمابر
   secondaryPhone    String?
   companyOrProject  String?
   customerType      CustomerType @default(INDIVIDUAL)
   nationalId        String?
   economicCode      String?
+  province          String?
+  county            String?
   city              String?
+  postalCode        String?
   address           String?
   notes             String?
   createdById       String
@@ -147,25 +169,32 @@ model Quotation {
   validUntil    DateTime
   validDays     Int             @default(0)
   status        QuotationStatus @default(DRAFT)
+  docType       DocType         @default(PROFORMA)
+  saleType      SaleType        @default(CASH)
 
   customerId    String
   customer      Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
 
   // Snapshot اطلاعات مشتری در زمان صدور
   customerName         String
-  customerMobile       String
+  customerMobile       String  @default("")
   customerPhone        String?
   customerCompany      String?
   customerNationalId   String?
   customerEconomicCode String?
+  customerProvince     String?
+  customerCounty       String?
   customerCity         String?
+  customerPostalCode   String?
   customerAddress      String?
 
-  currency        Currency @default(TOMAN)
-  includeVat      Boolean  @default(false)
-  vatRate         Decimal  @default(0) @db.Decimal(6, 2)
+  currency        Currency @default(RIAL)
+  includeVat      Boolean  @default(true)
+  vatRate         Decimal  @default(10) @db.Decimal(6, 2)
 
   itemsSubtotal   Decimal @default(0) @db.Decimal(18, 2)
+  /// جمع تخفیف‌های ردیفی
+  itemsDiscount   Decimal @default(0) @db.Decimal(18, 2)
   transportCost   Decimal @default(0) @db.Decimal(18, 2)
   discountAmount  Decimal @default(0) @db.Decimal(18, 2)
   vatAmount       Decimal @default(0) @db.Decimal(18, 2)
@@ -186,6 +215,7 @@ model Quotation {
 
   items          QuotationItem[]
   statusHistory  QuotationStatusHistory[]
+  revisions      QuotationRevision[]
 
   @@index([status])
   @@index([createdAt])
@@ -211,10 +241,56 @@ model QuotationItem {
   unit        UnitType @default(KILOGRAM)
   quantity    Decimal  @db.Decimal(18, 3)
   unitPrice   Decimal  @db.Decimal(18, 2)
+  /// مبلغ کل = مقدار × مبلغ واحد
   lineTotal   Decimal  @db.Decimal(18, 2)
+  /// مبلغ تخفیف ردیف
+  lineDiscount   Decimal @default(0) @db.Decimal(18, 2)
+  /// جمع مالیات و عوارض ردیف (روی مبلغ پس از تخفیف)
+  lineVat        Decimal @default(0) @db.Decimal(18, 2)
+  /// مبلغ کل پس از تخفیف بعلاوه مالیات و عوارض
+  lineGrandTotal Decimal @default(0) @db.Decimal(18, 2)
+  /// تعداد شاخه (اختیاری؛ در چاپ به شرح کالا افزوده می‌شود)
+  branchCount    Decimal? @db.Decimal(12, 2)
+  /// طول هر شاخه به متر (اختیاری)
+  lengthMeters   Decimal? @db.Decimal(10, 2)
   weightKg    Decimal  @default(0) @db.Decimal(12, 3)
 
   @@index([quotationId])
+}
+
+/// نسخه‌های قبلی هر سند؛ هنگام ویرایش، وضعیت پیش از تغییر اینجا ذخیره می‌شود.
+model QuotationRevision {
+  id           String    @id @default(cuid())
+  quotationId  String
+  quotation    Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  revisionNo   Int
+  /// تصویر کامل سند (سربرگ + ردیف‌ها + جمع‌ها) پیش از ویرایش
+  snapshot     Json
+  customerName String
+  issueDate    DateTime
+  grandTotal   Decimal   @default(0) @db.Decimal(18, 2)
+  savedAt      DateTime  @default(now())
+  savedBy      String?
+
+  @@unique([quotationId, revisionNo])
+  @@index([quotationId])
+}
+
+/// حافظهٔ کالا: هر شرح کالای تایپ‌شده با آخرین واحد و قیمت برای پیشنهاد خودکار
+model ProductMemory {
+  id            String   @id @default(cuid())
+  name          String
+  /// کلید یکتا (یکسان‌سازی ی/ک و فاصله‌ها)
+  nameKey       String   @unique
+  unit          UnitType @default(KILOGRAM)
+  lastUnitPrice Decimal  @default(0) @db.Decimal(18, 2)
+  useCount      Int      @default(0)
+  lastUsedAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([useCount])
+  @@index([lastUsedAt])
 }
 
 model QuotationStatusHistory {
@@ -241,6 +317,10 @@ model CompanySettings {
   email                String?
   website              String?
   address              String?
+  province             String?
+  county               String?
+  city                 String?
+  postalCode           String?
   nationalId           String?
   economicCode         String?
   registrationNo       String?
@@ -249,11 +329,14 @@ model CompanySettings {
   defaultDeliveryTerms String?
   defaultNotes         String?
   disclaimerText       String?
-  currency             Currency @default(TOMAN)
+  currency             Currency @default(RIAL)
   defaultVatRate       Decimal  @default(10) @db.Decimal(6, 2)
-  defaultIncludeVat    Boolean  @default(false)
+  defaultIncludeVat    Boolean  @default(true)
   defaultValidDays     Int      @default(7)
-  numberPrefix         String   @default("AG")
+  /// پیشوند شمارهٔ سریال (مثل 00g ← 00g166)
+  numberPrefix         String   @default("00g")
+  /// اولین شماره، وقتی هنوز هیچ سندی با این پیشوند صادر نشده
+  numberStart          Int      @default(166)
   miscCompanyName      String?
   miscSubtitle         String?
   miscLogoDataUrl      String?

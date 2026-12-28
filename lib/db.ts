@@ -2,14 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
-import {
-  MARKET_CATEGORIES,
-  MARKET_PRICE_NOTE,
-  MARKET_PRODUCTS,
-  REAL_COMPANY_PROFILE,
-  REAL_INVOICE_PRODUCTS,
-  catalogCategoryForProductName,
-} from '@/lib/catalog-seed';
+import { REAL_COMPANY_PROFILE } from '@/lib/company-defaults';
 
 type Row = Record<string, unknown>;
 
@@ -22,6 +15,8 @@ interface MockStore {
   quotation: Row[];
   quotationItem: Row[];
   quotationStatusHistory: Row[];
+  quotationRevision: Row[];
+  productMemory: Row[];
   companySettings: Row[];
   numberSequence: Row[];
   auditLog: Row[];
@@ -48,18 +43,6 @@ function createInitialMockStore(): MockStore {
   const cat4 = 'cat-4';
   const cat5 = 'cat-5';
 
-  const marketCategories = MARKET_CATEGORIES.map((category, index) => ({
-    id: `cat-market-${index + 1}`,
-    name: category.name,
-    sortOrder: category.sortOrder,
-    isActive: true,
-    createdAt: now,
-    updatedAt: now,
-  }));
-  const marketCategoryIdByName = new Map(
-    marketCategories.map((category) => [category.name, category.id]),
-  );
-
   return {
     user: [
       {
@@ -80,13 +63,16 @@ function createInitialMockStore(): MockStore {
       {
         id: 'cust-1',
         name: 'مشتری نمونه',
-        mobile: '09120000000',
+        mobile: '',
         secondaryPhone: null,
         companyOrProject: 'پروژه نمایشی',
         customerType: 'COMPANY',
         nationalId: null,
         economicCode: null,
+        province: 'تهران',
+        county: null,
         city: 'تهران',
+        postalCode: null,
         address: 'تهران، خیابان نمونه',
         notes: 'داده نمایشی محیط توسعه',
         createdById: adminId,
@@ -100,50 +86,14 @@ function createInitialMockStore(): MockStore {
       { id: cat3, name: 'ابزار آلات ساختمانی', sortOrder: 3, isActive: true, createdAt: now, updatedAt: now },
       { id: cat4, name: 'تاسیسات', sortOrder: 4, isActive: true, createdAt: now, updatedAt: now },
       { id: cat5, name: 'آلیاژی', sortOrder: 5, isActive: true, createdAt: now, updatedAt: now },
-      ...marketCategories,
     ],
-    product: [
-      ...REAL_INVOICE_PRODUCTS.map((product, index) => ({
-        id: `prod-${index + 1}`,
-        sku: product.sku,
-        name: product.name,
-        categoryId:
-          marketCategoryIdByName.get(catalogCategoryForProductName(product.name)) ?? cat2,
-        factory: null,
-        specs: product.specs ?? null,
-        size: product.size ?? null,
-        thickness: null,
-        length: product.length ?? null,
-        unit: product.unit,
-        weightPerUnitKg: new Prisma.Decimal(0),
-        unitPrice: new Prisma.Decimal(product.unitPrice),
-        description: null,
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      })),
-      ...MARKET_PRODUCTS.map((product, index) => ({
-        id: `prod-market-${index + 1}`,
-        sku: product.sku,
-        name: product.name,
-        categoryId: marketCategoryIdByName.get(product.category) ?? null,
-        factory: null,
-        specs: product.sub,
-        size: null,
-        thickness: null,
-        length: null,
-        unit: product.unit,
-        weightPerUnitKg: new Prisma.Decimal(0),
-        unitPrice: new Prisma.Decimal(product.unitPrice),
-        description: null,
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      })),
-    ],
+    // کاتالوگ آماده درج نمی‌شود؛ کالاها هنگام صدور سند تایپ و در حافظهٔ کالا ذخیره می‌شوند.
+    product: [],
     quotation: [],
     quotationItem: [],
     quotationStatusHistory: [],
+    quotationRevision: [],
+    productMemory: [],
     companySettings: [
       {
         id: 1,
@@ -155,6 +105,10 @@ function createInitialMockStore(): MockStore {
         email: null,
         website: null,
         address: REAL_COMPANY_PROFILE.address,
+        province: REAL_COMPANY_PROFILE.province,
+        county: null,
+        city: null,
+        postalCode: null,
         nationalId: null,
         economicCode: null,
         registrationNo: null,
@@ -168,6 +122,7 @@ function createInitialMockStore(): MockStore {
         defaultIncludeVat: REAL_COMPANY_PROFILE.defaultIncludeVat,
         defaultValidDays: REAL_COMPANY_PROFILE.defaultValidDays,
         numberPrefix: REAL_COMPANY_PROFILE.numberPrefix,
+        numberStart: REAL_COMPANY_PROFILE.numberStart,
         miscCompanyName: null,
         miscSubtitle: null,
         miscLogoDataUrl: null,
@@ -234,21 +189,79 @@ function persistMockStore(store: MockStore): void {
   }
 }
 
-/** کلید مقایسهٔ کد کالا (حذف فاصله و یکسان‌سازی حروف لاتین) */
-function productSkuKey(value: unknown): string {
-  return String(value ?? '')
-    .trim()
-    .toUpperCase();
-}
+const ZERO = () => new Prisma.Decimal(0);
 
-/** کلید مقایسهٔ نام کالا: یکسان‌سازی ی/ک عربی، حذف نیم‌فاصله و فاصله‌های اضافه */
-function productNameKey(value: unknown): string {
-  return String(value ?? '')
-    .replace(/[\u064A\u0649]/g, '\u06CC')
-    .replace(/\u0643/g, '\u06A9')
-    .replace(/[\u200C\u200D\u200E\u200F]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+/**
+ * ارتقای فایل ذخیره‌سازی محلی نسخه‌های قبلی به ساختار جدید (معادل migration
+ * 20261228000000_real_workflow). داده‌های کاربر حذف نمی‌شود؛ کاتالوگ هم دیگر اضافه نمی‌شود.
+ */
+function upgradeLoadedStore(store: MockStore): boolean {
+  let changed = false;
+  store.quotationRevision ??= [];
+  store.productMemory ??= [];
+  store.quotation = store.quotation.map((q) => ({
+    letterheadType: 'MAIN',
+    customerPhone: null,
+    customerNationalId: null,
+    customerEconomicCode: null,
+    customerCity: null,
+    customerProvince: null,
+    customerCounty: null,
+    customerPostalCode: null,
+    docType: 'PROFORMA',
+    saleType: 'CASH',
+    itemsDiscount: ZERO(),
+    ...q,
+    customerMobile: q.customerMobile ?? '',
+  }));
+  store.quotationItem = store.quotationItem.map((item) => ({
+    lineDiscount: ZERO(),
+    lineVat: ZERO(),
+    branchCount: null,
+    lengthMeters: null,
+    ...item,
+    lineGrandTotal: item.lineGrandTotal ?? item.lineTotal ?? ZERO(),
+  }));
+  store.customer = store.customer.map((c) => ({
+    province: null,
+    county: null,
+    postalCode: null,
+    ...c,
+    mobile: c.mobile ?? '',
+  }));
+  const settings = store.companySettings[0];
+  if (settings) {
+    if (settings.numberPrefix === 'AG') {
+      settings.numberPrefix = REAL_COMPANY_PROFILE.numberPrefix;
+      changed = true;
+    }
+    if (settings.currency === 'TOMAN') {
+      settings.currency = 'RIAL';
+      changed = true;
+    }
+    if (settings.defaultIncludeVat === false && Number(String(settings.defaultVatRate ?? 0)) === 0) {
+      settings.defaultIncludeVat = true;
+      settings.defaultVatRate = new Prisma.Decimal(10);
+      changed = true;
+    }
+    const notes = String(settings.defaultNotes ?? '');
+    if (!notes.trim() || notes.startsWith('۱) تسویه به‌صورت ۱۰۰٪')) {
+      settings.defaultNotes = REAL_COMPANY_PROFILE.defaultNotes;
+      changed = true;
+    }
+  }
+  // دسته‌های هم‌نام تکراری (از نسخه‌های قدیمی) یکی می‌شوند.
+  const seen = new Set<string>();
+  const before = store.productCategory.length;
+  store.productCategory = store.productCategory.filter((category) => {
+    const name = String(category.name ?? '').trim();
+    if (!name) return true;
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+  if (store.productCategory.length !== before) changed = true;
+  return changed;
 }
 
 function getMockStore(): MockStore {
@@ -265,84 +278,18 @@ function getMockStore(): MockStore {
             ...merged.companySettings[0],
           };
         }
-        merged.quotation = merged.quotation.map((q) => ({
-          letterheadType: 'MAIN',
-          customerPhone: null,
-          customerNationalId: null,
-          customerEconomicCode: null,
-          customerCity: null,
-          ...q,
-        }));
-        let storeChanged = false;
-        for (const cat of defaults.productCategory) {
-          if (!merged.productCategory.some((existing) => existing.name === cat.name)) {
-            merged.productCategory.push({ ...cat, id: randomUUID() });
-            storeChanged = true;
-          }
-        }
-        // کالاهای کاتالوگ که در فایل ذخیره‌سازی نسخه‌های قبلی نیستند اضافه می‌شوند؛
-        // کالاهای موجود و ویرایش‌های کاربر (قیمت/نام) دست‌نخورده می‌مانند.
-        const existingSkus = new Set(merged.product.map((row) => String(row.sku)));
-        for (const product of defaults.product) {
-          const sku = String(product.sku);
-          if (existingSkus.has(sku)) continue;
-          merged.product.push({ ...product, id: randomUUID() });
-          existingSkus.add(sku);
-          storeChanged = true;
-        }
-
-        // دستهٔ کالاها در فایل ذخیره‌سازی همیشه به شناسهٔ معتبر همان فایل اشاره کند.
-        // در ذخیره‌سازی‌های قدیمی، شناسهٔ دستهٔ کالاهای کاتالوگ (یا فیلد categoryId)
-        // وجود نداشت و کالاها در انتخاب‌گر زیر «بدون دسته» می‌افتادند.
-        const categoryIdByName = new Map<string, string>();
-        const uniqueCategories: Row[] = [];
-        for (const category of merged.productCategory) {
-          const name = String(category.name ?? '').trim();
-          if (!name) {
-            uniqueCategories.push(category);
-            continue;
-          }
-          if (categoryIdByName.has(name)) {
-            storeChanged = true;
-            continue;
-          }
-          categoryIdByName.set(name, String(category.id));
-          uniqueCategories.push(category);
-        }
-        if (uniqueCategories.length !== merged.productCategory.length) {
-          merged.productCategory = uniqueCategories;
-        }
-
-        const categoryNameByKey = new Map<string, string>();
-        for (const product of defaults.product) {
-          const category = defaults.productCategory.find((row) => row.id === product.categoryId);
-          if (!category) continue;
-          const name = String(category.name);
-          categoryNameByKey.set(`sku:${productSkuKey(product.sku)}`, name);
-          categoryNameByKey.set(`name:${productNameKey(product.name)}`, name);
-        }
-        const validCategoryIds = new Set(merged.productCategory.map((row) => String(row.id)));
-        for (const product of merged.product) {
-          const currentId = product.categoryId ? String(product.categoryId) : '';
-          // دستهٔ معتبر و موجود را دست نمی‌زنیم (ویرایش کاربر حفظ می‌شود)؛
-          // فقط کالاهای بدون دسته یا با شناسهٔ ناموجود ترمیم می‌شوند.
-          if (currentId && validCategoryIds.has(currentId)) continue;
-          const categoryName =
-            categoryNameByKey.get(`sku:${productSkuKey(product.sku)}`) ??
-            categoryNameByKey.get(`name:${productNameKey(product.name)}`);
-          if (!categoryName) continue;
-          const categoryId = categoryIdByName.get(categoryName);
-          if (!categoryId) continue;
-          if (product.categoryId !== categoryId) {
-            product.categoryId = categoryId;
-            storeChanged = true;
-          }
-        }
+        const storeChanged = upgradeLoadedStore(merged);
         global.__mockPrismaStore = merged;
         if (storeChanged) persistMockStore(merged);
-      } catch {
+      } catch (error) {
+        // فایل خراب بازنویسی نمی‌شود؛ ابتدا یک نسخهٔ پشتیبان از آن نگه داشته می‌شود.
+        try {
+          fs.copyFileSync(file, `${file}.corrupt-${Date.now()}`);
+        } catch {
+          /* ignore */
+        }
+        console.error('[local-store] reading local store failed', error);
         global.__mockPrismaStore = defaults;
-        persistMockStore(global.__mockPrismaStore);
       }
     } else {
       global.__mockPrismaStore = defaults;
@@ -493,6 +440,17 @@ function hydrateRow(
           return copy;
         });
       }
+      if (inc.revisions) {
+        let revs = store.quotationRevision.filter((r) => r.quotationId === row.id);
+        const revOpt = inc.revisions as Row;
+        if (typeof revOpt === 'object' && revOpt.orderBy) {
+          revs = sortRows(revs, revOpt.orderBy as Row);
+        }
+        result.revisions = revs.map((r) => {
+          const sel = typeof revOpt === 'object' ? (revOpt.select as Row | undefined) : undefined;
+          return applySelect(r, sel);
+        });
+      }
       if (inc._count) {
         result._count = {
           items: store.quotationItem.filter((i) => i.quotationId === row.id).length,
@@ -557,8 +515,23 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
       delete rawData.items;
       delete rawData.statusHistory;
 
-      if (table === 'user' || table === 'product' || table === 'productCategory') {
-        const uniqueKey = table === 'user' ? 'username' : table === 'product' ? 'sku' : 'name';
+      if (
+        table === 'user' ||
+        table === 'product' ||
+        table === 'productCategory' ||
+        table === 'productMemory' ||
+        table === 'quotation'
+      ) {
+        const uniqueKey =
+          table === 'user'
+            ? 'username'
+            : table === 'product'
+              ? 'sku'
+              : table === 'productMemory'
+                ? 'nameKey'
+                : table === 'quotation'
+                  ? 'number'
+                  : 'name';
         if (store[table].some((r) => r[uniqueKey] === rawData[uniqueKey])) {
           const err = new Error('Unique constraint failed') as Error & { code: string };
           err.code = 'P2002';
@@ -655,6 +628,7 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
       if (table === 'quotation') {
         store.quotationItem = store.quotationItem.filter((i) => i.quotationId !== removed.id);
         store.quotationStatusHistory = store.quotationStatusHistory.filter((h) => h.quotationId !== removed.id);
+        store.quotationRevision = store.quotationRevision.filter((r) => r.quotationId !== removed.id);
       }
       persistMockStore(store);
       return removed;
@@ -709,6 +683,8 @@ function createMockPrisma(): Record<string, unknown> {
     quotation: createModelDelegate('quotation', store),
     quotationItem: createModelDelegate('quotationItem', store),
     quotationStatusHistory: createModelDelegate('quotationStatusHistory', store),
+    quotationRevision: createModelDelegate('quotationRevision', store),
+    productMemory: createModelDelegate('productMemory', store),
     companySettings: createModelDelegate('companySettings', store),
     numberSequence: createModelDelegate('numberSequence', store),
     auditLog: createModelDelegate('auditLog', store),
@@ -745,119 +721,87 @@ function isDbConnectionError(error: unknown): boolean {
     code === 'P1001' ||
     code === 'P1002' ||
     code === 'P1003' ||
+    code === 'P1017' ||
     error.message.includes("Can't reach database server") ||
     error.message.includes('Environment variable not found: DATABASE_URL')
   );
 }
 
-function createResilientPrisma(): PrismaClient {
-  const mock = createMockPrisma();
-  let real: PrismaClient | null = null;
+export const DATABASE_UNAVAILABLE_MESSAGE =
+  'اتصال به پایگاه داده برقرار نیست. اطلاعات ثبت‌شده حذف نشده است؛ برنامه را ببندید و دوباره باز کنید و اگر مشکل ادامه داشت با پشتیبانی تماس بگیرید.';
 
-  if (!process.env.DATABASE_URL) {
-    global.__prismaUseMock = true;
-    console.warn('[AI Studio] DATABASE_URL not configured — using local store');
-  } else {
-    try {
-      real = new PrismaClient({
-        log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-      });
-    } catch {
-      global.__prismaUseMock = true;
-      console.warn('[AI Studio] Database not connected — using local store');
-    }
+/** خطای قطع بودن پایگاه داده؛ برنامه به‌جای ذخیرهٔ بی‌صدا در فایل محلی، این خطا را نشان می‌دهد. */
+export class DatabaseUnavailableError extends Error {
+  readonly code = 'PISHFACTOR_DB_UNAVAILABLE';
+  constructor(detail?: string) {
+    super(DATABASE_UNAVAILABLE_MESSAGE);
+    this.name = 'DatabaseUnavailableError';
+    if (detail) this.cause = detail;
   }
-
-  const switchToMock = () => {
-    if (!global.__prismaUseMock) {
-      global.__prismaUseMock = true;
-      console.warn('[AI Studio] Database unreachable — falling back to local store');
-    }
-  };
-
-  const proxy = new Proxy(
-    {},
-    {
-      get(_target, prop: string) {
-        if (global.__prismaUseMock || !real) {
-          return mock[prop];
-        }
-
-        const realProp = (real as unknown as Record<string, unknown>)[prop];
-        const mockProp = mock[prop];
-
-        if (prop === '$transaction') {
-          return async (arg: unknown) => {
-            if (global.__prismaUseMock || !real) {
-              return (mockProp as (a: unknown) => Promise<unknown>)(arg);
-            }
-            try {
-              return await (realProp as (a: unknown) => Promise<unknown>)(arg);
-            } catch (error) {
-              if (isDbConnectionError(error)) {
-                switchToMock();
-                return (mockProp as (a: unknown) => Promise<unknown>)(arg);
-              }
-              throw error;
-            }
-          };
-        }
-
-        if (prop === '$queryRaw' || prop === '$disconnect') {
-          return async (...args: unknown[]) => {
-            if (global.__prismaUseMock || !real) {
-              return (mockProp as (...a: unknown[]) => Promise<unknown>)(...args);
-            }
-            try {
-              return await (realProp as (...a: unknown[]) => Promise<unknown>)(...args);
-            } catch (error) {
-              if (isDbConnectionError(error)) {
-                switchToMock();
-                return (mockProp as (...a: unknown[]) => Promise<unknown>)(...args);
-              }
-              throw error;
-            }
-          };
-        }
-
-        if (realProp && typeof realProp === 'object' && mockProp && typeof mockProp === 'object') {
-          return new Proxy(realProp as Record<string, unknown>, {
-            get(modelTarget, method: string) {
-              if (global.__prismaUseMock) {
-                return (mockProp as Record<string, unknown>)[method];
-              }
-              const realMethod = modelTarget[method];
-              const mockMethod = (mockProp as Record<string, unknown>)[method];
-              if (typeof realMethod !== 'function') return realMethod;
-              return async (...args: unknown[]) => {
-                if (global.__prismaUseMock) {
-                  return (mockMethod as (...a: unknown[]) => Promise<unknown>)(...args);
-                }
-                try {
-                  return await (realMethod as (...a: unknown[]) => Promise<unknown>).apply(
-                    modelTarget,
-                    args,
-                  );
-                } catch (error) {
-                  if (isDbConnectionError(error)) {
-                    switchToMock();
-                    return (mockMethod as (...a: unknown[]) => Promise<unknown>)(...args);
-                  }
-                  throw error;
-                }
-              };
-            },
-          });
-        }
-
-        return realProp ?? mockProp;
-      },
-    },
-  );
-
-  return proxy as unknown as PrismaClient;
 }
 
-export const prisma: PrismaClient = global.__prisma ?? createResilientPrisma();
+export function isDatabaseUnavailableError(error: unknown): boolean {
+  return (
+    error instanceof DatabaseUnavailableError ||
+    (error instanceof Error && (error as { code?: string }).code === 'PISHFACTOR_DB_UNAVAILABLE') ||
+    isDbConnectionError(error)
+  );
+}
+
+/**
+ * ذخیره‌سازی محلی (فایل JSON / حافظه) فقط وقتی مجاز است که DATABASE_URL تنظیم نشده باشد
+ * و صراحتاً خواسته شده باشد: محیط تست، یا PISHFACTOR_LOCAL_STORE=1.
+ */
+export function localStoreAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.DATABASE_URL) return false;
+  return env.NODE_ENV === 'test' || env.PISHFACTOR_LOCAL_STORE === '1';
+}
+
+/** کلاینتی که هر استفاده از آن خطای «پایگاه داده در دسترس نیست» می‌دهد. */
+function createUnavailablePrisma(detail: string): PrismaClient {
+  const fail = async () => {
+    throw new DatabaseUnavailableError(detail);
+  };
+  const modelProxy = new Proxy({}, { get: () => fail });
+  return new Proxy(
+    {},
+    {
+      get(_target, prop: string | symbol) {
+        if (prop === 'then') return undefined;
+        if (prop === '$disconnect' || prop === '$connect') return async () => {};
+        if (typeof prop === 'string' && prop.startsWith('$')) return fail;
+        return modelProxy;
+      },
+    },
+  ) as unknown as PrismaClient;
+}
+
+function createPrisma(): PrismaClient {
+  if (localStoreAllowed()) {
+    global.__prismaUseMock = true;
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('[db] PISHFACTOR_LOCAL_STORE=1 — using the local file store (no PostgreSQL)');
+    }
+    return createMockPrisma() as unknown as PrismaClient;
+  }
+
+  if (!process.env.DATABASE_URL) {
+    console.error('[db] DATABASE_URL is not configured');
+    return createUnavailablePrisma('DATABASE_URL is not configured');
+  }
+
+  try {
+    // بدون بازگشت بی‌صدا به فایل محلی: خطای اتصال به همان شکل بالا می‌رود و
+    // صفحه‌ها آن را با isDatabaseUnavailableError به پیام فارسی تبدیل می‌کنند.
+    return new PrismaClient({
+      log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+    });
+  } catch (error) {
+    console.error('[db] creating Prisma client failed', error);
+    return createUnavailablePrisma(error instanceof Error ? error.message : String(error));
+  }
+}
+
+export const prisma: PrismaClient = global.__prisma ?? createPrisma();
 
 if (process.env.NODE_ENV !== 'production') global.__prisma = prisma;
