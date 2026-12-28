@@ -1,16 +1,19 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Pencil, UserRound } from 'lucide-react';
+import { FileSpreadsheet, History, Pencil, UserRound } from 'lucide-react';
 import { prisma } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { getCompanySettings, resolveLetterhead } from '@/lib/settings';
 import { InvoiceDocument } from '@/components/invoice-document';
+import { ConvertToInvoiceButton } from '@/components/convert-to-invoice-button';
+import { buildOfficialDocument } from '@/lib/official-document';
+import { formatAmount } from '@/lib/invoice-format';
 import { InvoiceActions } from '@/components/invoice-actions';
 import { InvoiceOutputControls } from '@/components/invoice-output-controls';
 import { formatJalali } from '@/lib/jalali';
 import { formatDocumentNumber, formatPersianText, toPersianDigits } from '@/lib/format';
 import { effectiveStatus } from '@/lib/quotation-status';
-import { STATUS_BADGE, STATUS_LABEL } from '@/lib/labels';
+import { DOC_TYPE_LABEL, STATUS_BADGE, STATUS_LABEL } from '@/lib/labels';
 import { PageHeader } from '@/components/ui/page-header';
 
 export const dynamic = 'force-dynamic';
@@ -28,6 +31,18 @@ export default async function InvoiceDetailPage({
     include: {
       items: { orderBy: { rowIndex: 'asc' } },
       createdBy: { select: { fullName: true } },
+      revisions: {
+        orderBy: { revisionNo: 'desc' },
+        select: {
+          id: true,
+          revisionNo: true,
+          customerName: true,
+          issueDate: true,
+          grandTotal: true,
+          savedAt: true,
+          savedBy: true,
+        },
+      },
       statusHistory: {
         orderBy: { createdAt: 'desc' },
         include: { changedBy: { select: { fullName: true } } },
@@ -43,6 +58,11 @@ export default async function InvoiceDetailPage({
   const shownStatus = effectiveStatus(quotation);
   const canEdit =
     user.role === 'ADMIN' || !['APPROVED', 'CANCELLED'].includes(quotation.status);
+  const officialDoc = buildOfficialDocument(quotation, company);
+  const missingSellerInfo =
+    letterhead.type === 'MAIN' &&
+    (!letterhead.economicCode || !(letterhead.nationalId || letterhead.registrationNo) || !letterhead.address || !letterhead.phone);
+  const docLabel = DOC_TYPE_LABEL[quotation.docType];
 
   const shareData = {
     id: quotation.id,
@@ -76,7 +96,12 @@ export default async function InvoiceDetailPage({
       <div className="no-print">
         <PageHeader
           title={<span className="numeric">{formatDocumentNumber(quotation.number)}</span>}
-          meta={<span className={STATUS_BADGE[shownStatus]}>{STATUS_LABEL[shownStatus]}</span>}
+          meta={
+            <>
+              <span className="badge badge-blue">{docLabel}</span>{' '}
+              <span className={STATUS_BADGE[shownStatus]}>{STATUS_LABEL[shownStatus]}</span>
+            </>
+          }
           description={
             <>
               {formatPersianText(quotation.customerName)} · صدور{' '}
@@ -95,6 +120,17 @@ export default async function InvoiceDetailPage({
                   ویرایش
                 </Link>
               )}
+              {canEdit && quotation.docType === 'PROFORMA' && (
+                <ConvertToInvoiceButton id={quotation.id} number={quotation.number} />
+              )}
+              <a
+                href={`/api/invoices/${quotation.id}/xlsx`}
+                className="btn btn-secondary"
+                download
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                خروجی اکسل
+              </a>
               <InvoiceOutputControls
                 id={quotation.id}
                 documentNumber={quotation.number}
@@ -119,51 +155,49 @@ export default async function InvoiceDetailPage({
         />
       </div>
 
-      <InvoiceDocument
-        company={company}
-        quotation={{
-          id: quotation.id,
-          number: quotation.number,
-          status: quotation.status,
-          issueDate: quotation.issueDate,
-          validUntil: quotation.validUntil,
-          validDays: quotation.validDays,
-          customerName: quotation.customerName,
-          customerMobile: quotation.customerMobile,
-          customerPhone: quotation.customerPhone,
-          customerCompany: quotation.customerCompany,
-          customerNationalId: quotation.customerNationalId,
-          customerEconomicCode: quotation.customerEconomicCode,
-          customerCity: quotation.customerCity,
-          customerAddress: quotation.customerAddress,
-          currency: quotation.currency,
-          includeVat: quotation.includeVat,
-          vatRate: quotation.vatRate.toString(),
-          itemsSubtotal: quotation.itemsSubtotal.toString(),
-          transportCost: quotation.transportCost.toString(),
-          discountAmount: quotation.discountAmount.toString(),
-          vatAmount: quotation.vatAmount.toString(),
-          grandTotal: quotation.grandTotal.toString(),
-          totalWeightKg: quotation.totalWeightKg.toString(),
-          paymentTerms: quotation.paymentTerms,
-          deliveryTerms: quotation.deliveryTerms,
-          notes: quotation.notes,
-          letterheadType: quotation.letterheadType,
-          createdByName: quotation.createdBy.fullName,
-          items: quotation.items.map((item) => ({
-            id: item.id,
-            rowIndex: item.rowIndex,
-            sku: item.sku,
-            productName: item.productName,
-            specs: item.specs,
-            size: item.size,
-            unit: item.unit,
-            quantity: item.quantity.toString(),
-            unitPrice: item.unitPrice.toString(),
-            lineTotal: item.lineTotal.toString(),
-          })),
-        }}
-      />
+      <InvoiceDocument doc={officialDoc} missingSellerInfo={missingSellerInfo} />
+
+      <div className="no-print card">
+        <div className="flex items-center gap-2 border-b border-line px-5 py-3.5">
+          <History className="h-4 w-4 text-accent-600" />
+          <h2 className="section-title">نسخه‌های قبلی</h2>
+        </div>
+        {quotation.revisions.length === 0 ? (
+          <p className="muted px-5 py-3 text-xs">این سند هنوز ویرایش نشده است.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {quotation.revisions.map((revision) => (
+              <li
+                key={revision.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="badge badge-gray numeric">نسخه {toPersianDigits(revision.revisionNo)}</span>
+                  <span className="numeric">{formatJalali(revision.issueDate)}</span>
+                  <span>— {formatPersianText(revision.customerName)}</span>
+                  <span className="numeric" dir="ltr">
+                    {formatAmount(revision.grandTotal.toString())}
+                  </span>
+                  <span className="muted">{officialDoc.currencyLabel}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="muted text-[11px]">
+                    ذخیره در{' '}
+                    <span className="numeric">{formatJalali(revision.savedAt)}</span>
+                    {revision.savedBy ? ` · ${formatPersianText(revision.savedBy)}` : ''}
+                  </span>
+                  <Link
+                    href={`/invoices/${quotation.id}/revisions/${revision.revisionNo}`}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    مشاهده / چاپ
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div className="no-print card">
         <div className="border-b border-line px-5 py-3.5">

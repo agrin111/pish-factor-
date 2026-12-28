@@ -527,16 +527,173 @@ table.data tbody tr:hover td:first-child {
   }
 }
 
+
+/* --------------------------------------------- سند رسمی (پیش فاکتور / فاکتور فروش) */
+.official-doc {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--color-ink-900);
+  min-width: 960px;
+}
+
+.official-doc .od-header {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+  direction: ltr;
+}
+
+.official-doc .od-meta {
+  direction: rtl;
+  justify-self: start;
+  border: 1px solid var(--color-ink-900);
+  background: var(--color-surface);
+  padding: 6px 12px;
+  font-weight: 700;
+  font-size: 12px;
+  min-width: 200px;
+}
+
+.official-doc .od-title {
+  direction: rtl;
+  text-align: center;
+}
+
+.official-doc .od-title-main {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.official-doc .od-title-sub {
+  color: var(--color-steel-500);
+  font-size: 11px;
+}
+
+.official-doc .od-logo {
+  justify-self: end;
+  height: 60px;
+}
+
+.official-doc .od-logo img {
+  height: 60px;
+  max-width: 110px;
+  object-fit: contain;
+}
+
+.official-doc .od-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 4px;
+  table-layout: fixed;
+}
+
+.official-doc .od-table th,
+.official-doc .od-table td {
+  border: 1px solid var(--color-ink-900);
+  padding: 3px 6px;
+  vertical-align: middle;
+}
+
+.official-doc .od-bar {
+  background: var(--color-surface);
+  text-align: center;
+  font-weight: 700;
+}
+
+.official-doc .od-label {
+  color: var(--color-steel-500);
+}
+
+.official-doc .od-value {
+  font-weight: 600;
+}
+
+.official-doc .od-items thead th {
+  background: var(--color-surface);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.official-doc .od-col-index { width: 3.3%; }
+.official-doc .od-col-description { width: 27%; }
+.official-doc .od-col-quantity { width: 7%; }
+.official-doc .od-col-unit { width: 6.5%; }
+.official-doc .od-col-unitPrice { width: 9.3%; }
+.official-doc .od-col-lineTotal { width: 10.5%; }
+.official-doc .od-col-lineDiscount { width: 7.8%; }
+.official-doc .od-col-afterDiscount { width: 10.5%; }
+.official-doc .od-col-lineVat { width: 8.8%; }
+.official-doc .od-col-lineGrandTotal { width: 9.3%; }
+
+.official-doc .od-num,
+.official-doc .od-center {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.official-doc .od-desc {
+  font-weight: 600;
+}
+
+.official-doc .od-total td {
+  background: var(--color-surface);
+  font-weight: 800;
+}
+
+.official-doc .od-sale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+
+.official-doc .od-check {
+  font-size: 12px;
+}
+
+.official-doc .od-words {
+  margin-inline-start: auto;
+}
+
+.official-doc .od-terms {
+  border: 1px solid var(--color-ink-900);
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  line-height: 1.8;
+}
+
+.official-doc .od-sign {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--color-ink-900);
+}
+
+.official-doc .od-sign > div {
+  min-height: 70px;
+  padding: 6px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.official-doc .od-sign > div + div {
+  border-inline-start: 1px solid var(--color-ink-900);
+}
+
 /* -------------------------------------------------------------------- print */
 @media print {
   /*
    * حذف سربرگ و فوتر خودکار مرورگر (تاریخ، عنوان، آدرس صفحه و شماره صفحه)
    * در مرورگرهای کروم/اج/فایرفاکس/سافاری و Electron با margin: 0 روی @page
    * همراه با غیرفعال‌سازی جعبه‌های حاشیه استاندارد CSS Paged Media؛
-   * حاشیه استاندارد برگه به‌صورت ثابت (12mm برای A4 و 8mm برای A5) روی ناحیه چاپ اعمال می‌شود.
+   * حاشیه استاندارد برگه به‌صورت ثابت (8mm برای A4 افقی و 6mm برای A5 افقی) روی ناحیه چاپ اعمال می‌شود.
    */
   @page {
-    size: A4 portrait;
+    size: A4 landscape;
     margin: 0;
 
     @top-left-corner { content: none !important; display: none !important; }
@@ -558,7 +715,7 @@ table.data tbody tr:hover td:first-child {
   }
 
   @page a4 {
-    size: A4 portrait;
+    size: A4 landscape;
     margin: 0;
 
     @top-left-corner { content: none !important; display: none !important; }
@@ -574,7 +731,7 @@ table.data tbody tr:hover td:first-child {
   }
 
   @page a5 {
-    size: A5 portrait;
+    size: A5 landscape;
     margin: 0;
 
     @top-left-corner { content: none !important; display: none !important; }
@@ -595,8 +752,8 @@ table.data tbody tr:hover td:first-child {
     background-image: none !important;
     margin: 0 !important;
     padding: 0 !important;
-    width: 210mm !important;
-    max-width: 210mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     min-height: 0 !important;
     height: auto !important;
     font-size: 10pt !important;
@@ -618,9 +775,9 @@ table.data tbody tr:hover td:first-child {
     border: none !important;
     border-radius: 0 !important;
     margin: 0 !important;
-    padding: 12mm !important;
-    width: 210mm !important;
-    max-width: 210mm !important;
+    padding: 8mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     overflow: visible !important;
     font-size: 10pt !important;
     line-height: 1.6 !important;
@@ -686,11 +843,11 @@ table.data tbody tr:hover td:first-child {
     height: 23mm !important;
   }
 
-  /* استاندارد ثابت برگه A4 (210×297mm با حاشیه ثابت 12mm) */
+  /* برگه A4 افقی (297×210mm با حاشیه ثابت 8mm) — مثل برگهٔ «پیش فاکتور رسمی» */
   html[data-paper-size='A4'],
   html[data-paper-size='A4'] body {
-    width: 210mm !important;
-    max-width: 210mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     margin: 0 !important;
     padding: 0 !important;
     font-size: 10pt !important;
@@ -699,19 +856,19 @@ table.data tbody tr:hover td:first-child {
 
   html[data-paper-size='A4'] .print-area {
     page: a4;
-    width: 210mm !important;
-    max-width: 210mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     margin: 0 !important;
-    padding: 12mm !important;
+    padding: 8mm !important;
     font-size: 10pt !important;
     line-height: 1.6 !important;
   }
 
-  /* استاندارد ثابت برگه A5 (148×210mm با حاشیه ثابت 8mm) */
+  /* برگه A5 افقی (210×148mm با حاشیه ثابت 6mm) */
   html[data-paper-size='A5'],
   html[data-paper-size='A5'] body {
-    width: 148mm !important;
-    max-width: 148mm !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
     margin: 0 !important;
     padding: 0 !important;
     font-size: 8.5pt !important;
@@ -720,10 +877,10 @@ table.data tbody tr:hover td:first-child {
 
   html[data-paper-size='A5'] .print-area {
     page: a5;
-    width: 148mm !important;
-    max-width: 148mm !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
     margin: 0 !important;
-    padding: 8mm !important;
+    padding: 6mm !important;
     font-size: 8.5pt !important;
     line-height: 1.48 !important;
   }
@@ -826,4 +983,19 @@ table.data tbody tr:hover td:first-child {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+
+  .print-area.official-doc {
+    overflow: visible !important;
+    min-width: 0 !important;
+  }
+
+  .official-doc .od-table th,
+  .official-doc .od-table td {
+    padding: 2.5pt 4pt !important;
+  }
+
+  html[data-paper-size='A5'] .official-doc {
+    font-size: 7pt !important;
+  }
 }
+
