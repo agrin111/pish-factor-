@@ -21,7 +21,10 @@ export interface CustomerRow {
   customerType: 'INDIVIDUAL' | 'COMPANY';
   nationalId: string | null;
   economicCode: string | null;
+  province: string | null;
+  county: string | null;
   city: string | null;
+  postalCode: string | null;
   address: string | null;
   notes: string | null;
   createdAtLabel: string;
@@ -175,7 +178,7 @@ export function CustomersView({ customers, isAdmin }: Props) {
                     )}
                   </td>
                   <td className="numeric" dir="ltr">
-                    <div>{toPersianDigits(customer.mobile)}</div>
+                    <div>{customer.mobile ? toPersianDigits(customer.mobile) : '—'}</div>
                     {customer.secondaryPhone && (
                       <div className="muted mt-0.5 text-[11px]">
                         {toPersianDigits(customer.secondaryPhone)}
@@ -282,7 +285,7 @@ export function CustomersView({ customers, isAdmin }: Props) {
 
             <div>
               <label className="label" htmlFor="mobile">
-                شماره موبایل *
+                شماره موبایل (اختیاری)
               </label>
               <input
                 id="mobile"
@@ -291,7 +294,6 @@ export function CustomersView({ customers, isAdmin }: Props) {
                 dir="ltr"
                 inputMode="tel"
                 defaultValue={editing?.mobile ?? ''}
-                required
                 aria-invalid={Boolean(visibleSaveState.errors?.mobile)}
               />
               {visibleSaveState.errors?.mobile && (
@@ -301,7 +303,7 @@ export function CustomersView({ customers, isAdmin }: Props) {
 
             <div>
               <label className="label" htmlFor="secondaryPhone">
-                شماره تماس دوم
+                شماره تلفن / نمابر
               </label>
               <input
                 id="secondaryPhone"
@@ -340,6 +342,25 @@ export function CustomersView({ customers, isAdmin }: Props) {
             </div>
 
             <div>
+              <label className="label" htmlFor="province">
+                استان
+              </label>
+              <input
+                id="province"
+                name="province"
+                className="input"
+                defaultValue={editing?.province ?? 'تهران'}
+              />
+            </div>
+
+            <div>
+              <label className="label" htmlFor="county">
+                شهرستان
+              </label>
+              <input id="county" name="county" className="input" defaultValue={editing?.county ?? ''} />
+            </div>
+
+            <div>
               <label className="label" htmlFor="city">
                 شهر
               </label>
@@ -347,8 +368,21 @@ export function CustomersView({ customers, isAdmin }: Props) {
             </div>
 
             <div>
+              <label className="label" htmlFor="postalCode">
+                کد پستی
+              </label>
+              <input
+                id="postalCode"
+                name="postalCode"
+                className="input numeric"
+                dir="ltr"
+                defaultValue={editing?.postalCode ?? ''}
+              />
+            </div>
+
+            <div>
               <label className="label" htmlFor="nationalId">
-                شناسه ملی / کد ملی
+                شماره ثبت / شماره ملی
               </label>
               <input
                 id="nationalId"

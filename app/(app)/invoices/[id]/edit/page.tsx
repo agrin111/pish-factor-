@@ -4,13 +4,15 @@ import { requireUser } from '@/lib/auth';
 import { getCompanySettings } from '@/lib/settings';
 import { InvoiceEditor } from '@/components/invoice-editor';
 import { formatJalali } from '@/lib/jalali';
-import { ensureProductCategories } from '@/lib/product-categories';
+import { editorDefaults, loadEditorLists } from '@/lib/editor-data';
 
 export const dynamic = 'force-dynamic';
 
+const str = (value: { toString(): string } | null | undefined) =>
+  value === null || value === undefined ? '' : value.toString();
+
 export default async function EditInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
-  await ensureProductCategories();
   const { id } = await params;
   const company = await getCompanySettings();
 
@@ -27,81 +29,31 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
 
   if (!canEdit) redirect(`/invoices/${id}`);
 
-  const [customers, products, categories, quotedItems] = await Promise.all([
-    prisma.customer.findMany({
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        name: true,
-        mobile: true,
-        secondaryPhone: true,
-        companyOrProject: true,
-        nationalId: true,
-        economicCode: true,
-        city: true,
-        address: true,
-      },
-    }),
-    prisma.product.findMany({
-      where: { OR: [{ isActive: true }, { id: { in: quotation.items.map((item) => item.productId ?? '') } }] },
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        sku: true,
-        name: true,
-        categoryId: true,
-        factory: true,
-        specs: true,
-        size: true,
-        thickness: true,
-        length: true,
-        unit: true,
-        unitPrice: true,
-        weightPerUnitKg: true,
-      },
-    }),
-    prisma.productCategory.findMany({
-      orderBy: { sortOrder: 'asc' },
-      select: { id: true, name: true, sortOrder: true },
-    }),
-    // تعداد استفادهٔ هر کالا در پیش‌فاکتورها: مبنای فهرست «پرتقاضا» در انتخاب‌گر
-    prisma.quotationItem.findMany({ select: { productId: true } }),
-  ]);
-
-  const categoryById = new Map(categories.map((category) => [category.id, category]));
-  const usageByProduct = new Map<string, number>();
-  for (const item of quotedItems) {
-    if (!item.productId) continue;
-    usageByProduct.set(item.productId, (usageByProduct.get(item.productId) ?? 0) + 1);
-  }
+  const { customers, productMemory } = await loadEditorLists();
 
   return (
     <InvoiceEditor
       customers={customers}
-      products={products.map((product) => {
-        const category = product.categoryId ? categoryById.get(product.categoryId) : undefined;
-        return {
-          ...product,
-          unitPrice: product.unitPrice.toString(),
-          weightPerUnitKg: product.weightPerUnitKg.toString(),
-          categoryName: category?.name ?? null,
-          categorySortOrder: category?.sortOrder ?? null,
-          usageCount: usageByProduct.get(product.id) ?? 0,
-        };
-      })}
-      defaults={{
-        currency: company.currency,
-        includeVat: company.defaultIncludeVat,
-        vatRate: company.defaultVatRate.toString(),
-        validDays: company.defaultValidDays,
-        paymentTerms: company.defaultPaymentTerms,
-        deliveryTerms: company.defaultDeliveryTerms,
-        notes: company.defaultNotes,
-      }}
+      productMemory={productMemory}
+      defaults={editorDefaults(company)}
       existing={{
         id: quotation.id,
         number: quotation.number,
-        customerId: quotation.customerId,
+        buyer: {
+          customerId: quotation.customerId,
+          name: quotation.customerName,
+          economicCode: quotation.customerEconomicCode ?? '',
+          nationalId: quotation.customerNationalId ?? '',
+          province: quotation.customerProvince ?? '',
+          county: quotation.customerCounty ?? '',
+          city: quotation.customerCity ?? '',
+          postalCode: quotation.customerPostalCode ?? '',
+          address: quotation.customerAddress ?? '',
+          phone: quotation.customerPhone ?? '',
+          mobile: quotation.customerMobile ?? '',
+        },
+        docType: quotation.docType,
+        saleType: quotation.saleType,
         issueDateLabel: formatJalali(quotation.issueDate),
         validDays: quotation.validDays,
         status: quotation.status,
@@ -125,16 +77,19 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
                 : qtyNum > 0
                   ? String(Math.round((rowWeightNum / qtyNum) * 1000) / 1000)
                   : '0';
+          // شرح‌های قدیمی که مشخصات/سایز جدا داشتند در یک شرح ادغام می‌شوند.
+          const productName = [item.productName, item.specs, item.size]
+            .filter((part) => part && String(part).trim())
+            .join(' ');
           return {
             id: item.id,
-            productId: item.productId,
-            sku: item.sku,
-            productName: item.productName,
-            specs: item.specs,
-            size: item.size,
+            productName,
             unit: item.unit,
             quantity: item.quantity.toString(),
             unitPrice: item.unitPrice.toString(),
+            lineDiscount: item.lineDiscount.toString(),
+            branchCount: str(item.branchCount),
+            lengthMeters: str(item.lengthMeters),
             weightKg: unitWeight,
           };
         }),

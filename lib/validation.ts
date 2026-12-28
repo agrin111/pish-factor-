@@ -22,12 +22,28 @@ export const requiredText = (label: string, max: number) =>
     .min(1, `${label} الزامی است.`)
     .max(max, `${label} بیش از حد طولانی است.`);
 
-export const mobileSchema = z
-  .string({ required_error: 'شماره موبایل الزامی است.' })
-  .trim()
-  .min(4, 'شماره موبایل معتبر نیست.')
-  .max(20, 'شماره موبایل معتبر نیست.')
-  .regex(/^[\d+\-() \u06F0-\u06F9]+$/, 'شماره موبایل فقط می‌تواند شامل رقم و علامت باشد.');
+/** موبایل اختیاری است؛ اگر وارد شود باید فقط رقم و علامت باشد. */
+export const mobileSchema = z.preprocess(
+  (value) => (value === null || value === undefined ? '' : value),
+  z
+    .string()
+    .trim()
+    .max(20, 'شماره موبایل معتبر نیست.')
+    .regex(/^[\d+\-() \u06F0-\u06F9]*$/, 'شماره موبایل فقط می‌تواند شامل رقم و علامت باشد.'),
+);
+
+export const UNIT_VALUES = [
+  'KILOGRAM',
+  'PIECE',
+  'SHEET',
+  'BRANCH',
+  'METER',
+  'LINEAR_METER',
+  'TON',
+  'FLOOR',
+  'SQUARE_METER',
+  'SERVICE',
+] as const;
 
 export const customerSchema = z.object({
   id: z.string().optional(),
@@ -38,7 +54,10 @@ export const customerSchema = z.object({
   customerType: z.enum(['INDIVIDUAL', 'COMPANY']).default('INDIVIDUAL'),
   nationalId: optionalText(30),
   economicCode: optionalText(30),
+  province: optionalText(80),
+  county: optionalText(80),
   city: optionalText(80),
+  postalCode: optionalText(20),
   address: optionalText(400),
   notes: optionalText(800),
 });
@@ -53,7 +72,7 @@ export const productSchema = z.object({
   size: optionalText(80),
   thickness: optionalText(80),
   length: optionalText(80),
-  unit: z.enum(['KILOGRAM', 'BRANCH', 'METER', 'SHEET', 'TON']),
+  unit: z.enum(UNIT_VALUES),
   weightPerUnitKg: faNumber(
     z.coerce.number().min(0, 'وزن نمی‌تواند منفی باشد.').max(1_000_000),
   ).default(0),
@@ -73,31 +92,57 @@ export const quotationItemSchema = z.object({
   rowIndex: faNumber(z.coerce.number().int().min(1).max(500)),
   productId: z.preprocess(emptyToUndefined, z.string().optional()),
   sku: optionalText(60),
-  productName: requiredText('نام کالا در ردیف', 160),
+  productName: requiredText('شرح کالا در ردیف', 300),
   specs: optionalText(400),
   size: optionalText(80),
-  unit: z.enum(['KILOGRAM', 'BRANCH', 'METER', 'SHEET', 'TON']),
+  unit: z.enum(UNIT_VALUES),
   quantity: faNumber(z.coerce.number().gt(0, 'مقدار باید بزرگ‌تر از صفر باشد.').max(1e9)),
   unitPrice: faNumber(z.coerce.number().min(0, 'قیمت واحد نامعتبر است.').max(1e15)),
+  lineDiscount: faNumber(z.coerce.number().min(0, 'تخفیف نامعتبر است.').max(1e15)).default(0),
+  branchCount: z.preprocess(
+    (value) => (value === '' || value === null || value === 0 ? undefined : value),
+    faNumber(z.coerce.number().gt(0).max(1e7)).optional(),
+  ),
+  lengthMeters: z.preprocess(
+    (value) => (value === '' || value === null || value === 0 ? undefined : value),
+    faNumber(z.coerce.number().gt(0).max(1e5)).optional(),
+  ),
   weightKg: faNumber(z.coerce.number().min(0).max(1e9)).default(0),
+});
+
+/** مشخصات خریدار که مستقیم در فرم سند تایپ می‌شود (بدون نیاز به صفحهٔ مشتریان) */
+export const buyerSchema = z.object({
+  customerId: z.preprocess(emptyToUndefined, z.string().max(60).optional()),
+  name: requiredText('نام خریدار (شخص حقیقی/حقوقی)', 160),
+  economicCode: optionalText(30),
+  nationalId: optionalText(30),
+  province: optionalText(80),
+  county: optionalText(80),
+  city: optionalText(80),
+  postalCode: optionalText(20),
+  address: optionalText(400),
+  phone: optionalText(60),
+  mobile: optionalText(20),
 });
 
 export const quotationSchema = z.object({
   id: z.string().optional(),
-  customerId: requiredText('مشتری', 40),
+  buyer: buyerSchema,
+  docType: z.enum(['PROFORMA', 'INVOICE']).default('PROFORMA'),
+  saleType: z.enum(['CASH', 'CREDIT']).default('CASH'),
   issueDate: z.string().min(1, 'تاریخ صدور الزامی است.'),
   validDays: faNumber(
     z.coerce.number().int().min(0, 'مدت اعتبار معتبر نیست.').max(365, 'حداکثر ۳۶۵ روز'),
   ),
   status: z.enum(['DRAFT', 'SENT', 'APPROVED', 'CANCELLED', 'EXPIRED']).default('DRAFT'),
-  currency: z.enum(['TOMAN', 'RIAL']).default('TOMAN'),
-  includeVat: z.coerce.boolean().default(false),
-  vatRate: faNumber(z.coerce.number().min(0).max(100, 'درصد مالیات معتبر نیست.')).default(0),
+  currency: z.enum(['TOMAN', 'RIAL']).default('RIAL'),
+  includeVat: z.coerce.boolean().default(true),
+  vatRate: faNumber(z.coerce.number().min(0).max(100, 'درصد مالیات معتبر نیست.')).default(10),
   transportCost: faNumber(z.coerce.number().min(0).max(1e15)).default(0),
   discountAmount: faNumber(z.coerce.number().min(0).max(1e15)).default(0),
   paymentTerms: optionalText(600),
   deliveryTerms: optionalText(600),
-  notes: optionalText(1000),
+  notes: optionalText(2000),
   letterheadType: z.enum(['MAIN', 'MISC']).default('MAIN'),
   items: z.array(quotationItemSchema).min(1, 'حداقل یک ردیف کالا لازم است.').max(200),
 }).refine(
@@ -119,19 +164,27 @@ export const companySettingsSchema = z.object({
   email: optionalText(120),
   website: optionalText(120),
   address: optionalText(400),
+  province: optionalText(80),
+  county: optionalText(80),
+  city: optionalText(80),
+  postalCode: optionalText(20),
   nationalId: optionalText(30),
   economicCode: optionalText(30),
   registrationNo: optionalText(30),
   bankInfo: optionalText(600),
   defaultPaymentTerms: optionalText(600),
   defaultDeliveryTerms: optionalText(600),
-  defaultNotes: optionalText(1000),
+  defaultNotes: optionalText(2000),
   disclaimerText: optionalText(1000),
-  currency: z.enum(['TOMAN', 'RIAL']).default('TOMAN'),
+  currency: z.enum(['TOMAN', 'RIAL']).default('RIAL'),
   defaultVatRate: faNumber(z.coerce.number().min(0).max(100)).default(0),
   defaultIncludeVat: z.coerce.boolean().default(false),
   defaultValidDays: faNumber(z.coerce.number().int().min(0).max(365)).default(7),
-  numberPrefix: requiredText('پیش‌شماره شماره‌گذاری', 12),
+  numberPrefix: requiredText('پیشوند شمارهٔ سریال', 12),
+  numberNext: z.preprocess(
+    emptyToUndefined,
+    faNumber(z.coerce.number().int().min(1, 'شمارهٔ بعدی معتبر نیست.').max(99_999_999)).optional(),
+  ),
   logoDataUrl: z.preprocess(emptyToUndefined, z.string().max(4_000_000).optional()),
   miscCompanyName: optionalText(160),
   miscSubtitle: optionalText(160),

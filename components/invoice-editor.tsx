@@ -4,64 +4,76 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react';
-import type { LetterheadType, QuotationStatus, UnitType } from '@prisma/client';
+import type { DocType, LetterheadType, QuotationStatus, SaleType, UnitType } from '@prisma/client';
 import { saveQuotationAction } from '@/actions/quotations';
 import { initialActionState } from '@/lib/forms';
 import { SubmitButton } from '@/components/submit-button';
+import { AutocompleteInput, type AutocompleteOption } from '@/components/autocomplete-input';
 import {
   amountInWords,
   formatCurrency,
   formatDocumentNumber,
   formatNumber,
-  formatPersianText,
   toEnglishDigits,
   toNumber,
   toPersianDigits,
 } from '@/lib/format';
 import { NumberField } from '@/components/number-field';
-import { ProductPicker } from '@/components/product-picker';
 import {
-  DELIVERY_TERMS_SUGGESTIONS,
-  PAYMENT_TERMS_SUGGESTIONS,
+  DOC_TYPE_LABEL,
+  SALE_TYPE_LABEL,
   STATUS_LABEL,
   UNITS,
   UNIT_LABEL,
 } from '@/lib/labels';
 import { addDays, formatJalali, parseJalaliInput } from '@/lib/jalali';
+import { computeClientTotals } from '@/lib/invoice-math';
+import { nameKey } from '@/lib/normalize';
 
 export interface EditorCustomer {
   id: string;
   name: string;
   mobile: string;
   secondaryPhone?: string | null;
-  companyOrProject: string | null;
   nationalId?: string | null;
   economicCode?: string | null;
+  province?: string | null;
+  county?: string | null;
   city?: string | null;
+  postalCode?: string | null;
   address: string | null;
 }
 
-export interface EditorProduct {
+/** یک ردیف «حافظهٔ کالا» برای پیشنهاد خودکار */
+export interface EditorProductMemory {
   id: string;
-  sku: string;
   name: string;
-  categoryName?: string | null;
-  categorySortOrder?: number | null;
-  usageCount?: number;
-  factory?: string | null;
-  specs: string | null;
-  size: string | null;
-  thickness?: string | null;
-  length?: string | null;
   unit: UnitType;
-  unitPrice: string;
-  weightPerUnitKg: string;
+  lastUnitPrice: string;
+  useCount: number;
+  lastUsedAt: string;
+}
+
+export interface EditorBuyer {
+  customerId: string;
+  name: string;
+  economicCode: string;
+  nationalId: string;
+  province: string;
+  county: string;
+  city: string;
+  postalCode: string;
+  address: string;
+  phone: string;
+  mobile: string;
 }
 
 export interface EditorQuotation {
   id: string;
   number: string;
-  customerId: string;
+  buyer: EditorBuyer;
+  docType: DocType;
+  saleType: SaleType;
   issueDateLabel: string;
   validDays: number;
   status: QuotationStatus;
@@ -76,21 +88,21 @@ export interface EditorQuotation {
   letterheadType: LetterheadType;
   items: {
     id: string;
-    productId: string | null;
-    sku: string | null;
     productName: string;
-    specs: string | null;
-    size: string | null;
     unit: UnitType;
     quantity: string;
     unitPrice: string;
+    lineDiscount: string;
+    branchCount: string;
+    lengthMeters: string;
     weightKg: string;
   }[];
 }
 
 interface Props {
   customers: EditorCustomer[];
-  products: EditorProduct[];
+  productMemory: EditorProductMemory[];
+  nextNumberPreview?: string;
   defaults: {
     currency: 'TOMAN' | 'RIAL';
     includeVat: boolean;
@@ -105,14 +117,13 @@ interface Props {
 
 interface RowState {
   key: string;
-  productId: string;
-  sku: string;
   productName: string;
-  specs: string;
-  size: string;
   unit: UnitType;
   quantity: string;
   unitPrice: string;
+  lineDiscount: string;
+  branchCount: string;
+  lengthMeters: string;
   weightKg: string;
 }
 
@@ -122,22 +133,39 @@ const newKey = () => `row-${Date.now()}-${(rowCounter += 1)}`;
 function emptyRow(): RowState {
   return {
     key: newKey(),
-    productId: '',
-    sku: '',
     productName: '',
-    specs: '',
-    size: '',
     unit: 'KILOGRAM',
-    quantity: '1',
+    quantity: '',
     unitPrice: '',
+    lineDiscount: '',
+    branchCount: '',
+    lengthMeters: '',
     weightKg: '0',
   };
 }
 
-export function InvoiceEditor({ customers, products, defaults, existing }: Props) {
+const EMPTY_BUYER: EditorBuyer = {
+  customerId: '',
+  name: '',
+  economicCode: '',
+  nationalId: '',
+  province: 'تهران',
+  county: '',
+  city: '',
+  postalCode: '',
+  address: '',
+  phone: '',
+  mobile: '',
+};
+
+const SUGGESTION_LIMIT = 12;
+
+export function InvoiceEditor({ customers, productMemory, nextNumberPreview, defaults, existing }: Props) {
   const router = useRouter();
 
-  const [customerId, setCustomerId] = useState(existing?.customerId ?? '');
+  const [buyer, setBuyer] = useState<EditorBuyer>(existing?.buyer ?? EMPTY_BUYER);
+  const [docType, setDocType] = useState<DocType>(existing?.docType ?? 'PROFORMA');
+  const [saleType, setSaleType] = useState<SaleType>(existing?.saleType ?? 'CASH');
   const [issueDate, setIssueDate] = useState(
     existing?.issueDateLabel ?? formatJalali(new Date()),
   );
@@ -151,28 +179,27 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
   const [transportCost, setTransportCost] = useState(existing?.transportCost ?? '0');
   const [discountAmount, setDiscountAmount] = useState(existing?.discountAmount ?? '0');
   const [paymentTerms, setPaymentTerms] = useState(
-    existing?.paymentTerms ?? defaults.paymentTerms ?? '',
+    existing ? (existing.paymentTerms ?? '') : (defaults.paymentTerms ?? ''),
   );
   const [deliveryTerms, setDeliveryTerms] = useState(
-    existing?.deliveryTerms ?? defaults.deliveryTerms ?? '',
+    existing ? (existing.deliveryTerms ?? '') : (defaults.deliveryTerms ?? ''),
   );
-  const [notes, setNotes] = useState(existing?.notes ?? defaults.notes ?? '');
+  const [notes, setNotes] = useState(existing ? (existing.notes ?? '') : (defaults.notes ?? ''));
   const [letterheadType, setLetterheadType] = useState<LetterheadType>(
     existing?.letterheadType ?? 'MAIN',
   );
 
   const [rows, setRows] = useState<RowState[]>(
-    existing
+    existing && existing.items.length > 0
       ? existing.items.map((item) => ({
           key: newKey(),
-          productId: item.productId ?? '',
-          sku: item.sku ?? '',
           productName: item.productName,
-          specs: item.specs ?? '',
-          size: item.size ?? '',
           unit: item.unit,
           quantity: item.quantity,
           unitPrice: item.unitPrice,
+          lineDiscount: item.lineDiscount === '0' ? '' : item.lineDiscount,
+          branchCount: item.branchCount,
+          lengthMeters: item.lengthMeters,
           weightKg: item.weightKg,
         }))
       : [emptyRow()],
@@ -182,26 +209,40 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
   const [submitting, setSubmitting] = useState(false);
   const [clientError, setClientError] = useState('');
 
-  const selectedCustomer = customers.find((customer) => customer.id === customerId);
+  const currencyLabel = currency === 'RIAL' ? 'ریال' : 'تومان';
 
-  const totals = useMemo(() => {
-    const lines = rows.map((row) => Math.round(toNumber(row.quantity) * toNumber(row.unitPrice)));
-    const totalWeightKg = rows.reduce((acc, row) => {
-      const qty = toNumber(row.quantity);
-      if (row.unit === 'KILOGRAM') return acc + qty;
-      if (row.unit === 'TON') return acc + qty * 1000;
-      return acc + qty * toNumber(row.weightKg);
-    }, 0);
-    const itemsSubtotal = lines.reduce((acc, line) => acc + line, 0);
-    const transport = Math.round(toNumber(transportCost));
-    const discount = Math.round(toNumber(discountAmount));
-    const rate = toNumber(vatRate);
-    const vatAmount = includeVat
-      ? Math.round(Math.max(0, itemsSubtotal - discount) * (rate / 100))
-      : 0;
-    const grandTotal = Math.max(0, itemsSubtotal + transport + vatAmount - discount);
-    return { lines, totalWeightKg, itemsSubtotal, transport, discount, vatAmount, grandTotal };
-  }, [rows, transportCost, discountAmount, vatRate, includeVat]);
+  const totals = useMemo(
+    () =>
+      computeClientTotals({
+        items: rows.map((row) => ({
+          quantity: toNumber(row.quantity),
+          unitPrice: toNumber(row.unitPrice),
+          lineDiscount: toNumber(row.lineDiscount),
+        })),
+        includeVat,
+        vatRate: toNumber(vatRate),
+        transportCost: toNumber(transportCost),
+        discountAmount: toNumber(discountAmount),
+      }),
+    [rows, includeVat, vatRate, transportCost, discountAmount],
+  );
+
+  const sortedMemory = useMemo(
+    () =>
+      [...productMemory]
+        .map((item) => ({ ...item, key: nameKey(item.name) }))
+        .sort(
+          (a, b) =>
+            b.useCount - a.useCount ||
+            new Date(b.lastUsedAt).getTime() - new Date(a.lastUsedAt).getTime(),
+        ),
+    [productMemory],
+  );
+
+  const customerIndex = useMemo(
+    () => customers.map((customer) => ({ customer, key: nameKey(customer.name) })),
+    [customers],
+  );
 
   useEffect(() => {
     if (state.ok) {
@@ -210,10 +251,6 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
       else router.push('/invoices');
     }
   }, [state, router]);
-
-  useEffect(() => {
-    if (!state.ok && state.message) setSubmitting(false);
-  }, [state]);
 
   const updateRow = (key: string, patch: Partial<RowState>) => {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -230,39 +267,69 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
     });
   };
 
-  const applyProduct = (key: string, productId: string) => {
-    const product = products.find((item) => item.id === productId);
-    if (!product) {
-      updateRow(key, { productId: '' });
-      return;
-    }
-    const specParts = [
-      product.factory,
-      product.thickness ? `ضخامت ${product.thickness}` : null,
-      product.length ? `طول ${product.length}` : null,
-      product.specs,
-    ].filter((part): part is string => Boolean(part && part.trim()));
-    const combinedSpecs = specParts.join(' · ');
-    const currentRow = rows.find((item) => item.key === key);
-    const shouldPrefillPrice =
-      (!currentRow || currentRow.unitPrice.trim() === '' || currentRow.unitPrice === '0') &&
-      toNumber(product.unitPrice) > 0;
+  const productOptions = (text: string): AutocompleteOption[] => {
+    const query = nameKey(text);
+    const list = query
+      ? sortedMemory.filter((item) => item.key.includes(query) && item.key !== query)
+      : sortedMemory;
+    return list.slice(0, SUGGESTION_LIMIT).map((item) => ({
+      key: item.id,
+      label: item.name,
+      hint: `${UNIT_LABEL[item.unit]} · آخرین قیمت ${formatNumber(item.lastUnitPrice, 0)} · ${formatNumber(item.useCount, 0)} بار`,
+    }));
+  };
 
-    updateRow(key, {
-      productId: product.id,
-      productName: product.name,
-      sku: product.sku,
-      specs: combinedSpecs,
-      size: product.size ?? '',
-      unit: product.unit,
-      weightKg: product.weightPerUnitKg,
-      ...(shouldPrefillPrice ? { unitPrice: product.unitPrice } : {}),
+  const applyMemory = (rowKey: string, memoryId: string) => {
+    const memory = productMemory.find((item) => item.id === memoryId);
+    if (!memory) return;
+    updateRow(rowKey, {
+      productName: memory.name,
+      unit: memory.unit,
+      unitPrice: toNumber(memory.lastUnitPrice) > 0 ? memory.lastUnitPrice : '',
     });
   };
 
+  const customerOptions = (text: string): AutocompleteOption[] => {
+    const query = nameKey(text);
+    if (!query) return [];
+    return customerIndex
+      .filter((entry) => entry.key.includes(query))
+      .slice(0, SUGGESTION_LIMIT)
+      .map(({ customer }) => ({
+        key: customer.id,
+        label: customer.name,
+        hint: [customer.city, customer.economicCode || customer.nationalId, customer.secondaryPhone]
+          .filter(Boolean)
+          .join(' · '),
+      }));
+  };
+
+  const applyCustomer = (customerId: string) => {
+    const customer = customers.find((item) => item.id === customerId);
+    if (!customer) return;
+    setBuyer({
+      customerId: customer.id,
+      name: customer.name,
+      economicCode: customer.economicCode ?? '',
+      nationalId: customer.nationalId ?? '',
+      province: customer.province ?? 'تهران',
+      county: customer.county ?? '',
+      city: customer.city ?? '',
+      postalCode: customer.postalCode ?? '',
+      address: customer.address ?? '',
+      phone: customer.secondaryPhone ?? '',
+      mobile: customer.mobile ?? '',
+    });
+  };
+
+  const setBuyerField = (field: keyof EditorBuyer, value: string) =>
+    setBuyer((current) => ({ ...current, [field]: value }));
+
   const buildPayload = () => ({
     id: existing?.id,
-    customerId,
+    buyer: { ...buyer, customerId: buyer.customerId || undefined },
+    docType,
+    saleType,
     issueDate,
     validDays: Number(validDays) || 0,
     status,
@@ -277,14 +344,13 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
     letterheadType,
     items: rows.map((row, index) => ({
       rowIndex: index + 1,
-      productId: row.productId || undefined,
-      sku: row.sku || undefined,
       productName: row.productName,
-      specs: row.specs || undefined,
-      size: row.size || undefined,
       unit: row.unit,
       quantity: toNumber(row.quantity),
       unitPrice: toNumber(row.unitPrice),
+      lineDiscount: toNumber(row.lineDiscount),
+      branchCount: toNumber(row.branchCount) || undefined,
+      lengthMeters: toNumber(row.lengthMeters) || undefined,
       weightKg: toNumber(row.weightKg),
     })),
   });
@@ -293,24 +359,24 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
     event.preventDefault();
     setClientError('');
 
-    if (!customerId) {
-      setClientError('ابتدا مشتری را انتخاب کنید.');
+    if (!buyer.name.trim()) {
+      setClientError('نام خریدار (شخص حقیقی/حقوقی) را وارد کنید.');
       return;
     }
     if (!parseJalaliInput(issueDate)) {
-      setClientError('تاریخ صدور معتبر نیست. نمونه صحیح: ۱۴۰۵/۰۸/۲۸');
+      setClientError('تاریخ صدور معتبر نیست. نمونه صحیح: ۱۴۰۵/۰۹/۱۸');
       return;
     }
     if (rows.length === 0 || rows.some((row) => !row.productName.trim())) {
-      setClientError('هر ردیف باید نام کالا داشته باشد.');
+      setClientError('هر ردیف باید شرح کالا یا خدمات داشته باشد.');
       return;
     }
     if (rows.some((row) => toNumber(row.quantity) <= 0)) {
-      setClientError('مقدار هر ردیف باید بزرگ‌تر از صفر باشد.');
+      setClientError('تعداد/مقدار هر ردیف باید بزرگ‌تر از صفر باشد.');
       return;
     }
     if (rows.some((row) => row.unitPrice.trim() === '')) {
-      setClientError('قیمت واحد هر کالا را در پیش‌فاکتور وارد کنید.');
+      setClientError('مبلغ واحد هر ردیف را وارد کنید.');
       return;
     }
 
@@ -333,19 +399,27 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
     ? formatJalali(addDays(validityDate, Number(validDays) || 0))
     : '—';
 
-  if (customers.length === 0) {
-    return (
-      <div className="card card-pad space-y-3">
-        <h1 className="text-lg font-bold">ابتدا مشتری ثبت کنید</h1>
-        <p className="muted text-sm">
-          برای صدور پیش‌فاکتور باید حداقل یک مشتری در سامانه ثبت شده باشد.
-        </p>
-        <Link href="/customers" className="btn btn-primary w-fit">
-          رفتن به مدیریت مشتریان
-        </Link>
-      </div>
-    );
-  }
+  const docLabel = DOC_TYPE_LABEL[docType];
+
+  const buyerField = (
+    field: keyof EditorBuyer,
+    label: string,
+    options?: { ltr?: boolean; span?: string; placeholder?: string },
+  ) => (
+    <div className={options?.span}>
+      <label className="label" htmlFor={`buyer-${field}`}>
+        {label}
+      </label>
+      <input
+        id={`buyer-${field}`}
+        className={`input${options?.ltr ? ' numeric' : ''}`}
+        dir={options?.ltr ? 'ltr' : undefined}
+        value={buyer[field]}
+        placeholder={options?.placeholder}
+        onChange={(event) => setBuyerField(field, event.target.value)}
+      />
+    </div>
+  );
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -353,20 +427,25 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
         <div>
           <h1 className="text-lg font-bold">
             {existing
-              ? `ویرایش پیش‌فاکتور ${formatDocumentNumber(existing.number)}`
-              : 'صدور پیش‌فاکتور جدید'}
+              ? `ویرایش ${docLabel} ${formatDocumentNumber(existing.number)}`
+              : `صدور ${docLabel} جدید`}
           </h1>
           <p className="muted mt-1 text-xs">
-            شماره پیش‌فاکتور به‌صورت خودکار و یکتا تولید می‌شود؛ همه محاسبات در سرور بازبینی می‌شوند.
+            {existing
+              ? 'با ذخیره، نسخهٔ فعلی در «نسخه‌های قبلی» نگه داشته می‌شود.'
+              : nextNumberPreview
+                ? `شمارهٔ سریال به‌صورت خودکار صادر می‌شود (شمارهٔ بعدی: ${formatDocumentNumber(nextNumberPreview)}).`
+                : 'شمارهٔ سریال به‌صورت خودکار صادر می‌شود.'}{' '}
+            مشتری و شرح کالاها خودکار در حافظه ذخیره می‌شوند.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/invoices" className="btn btn-secondary">
-            بازگشت به آرشیو
+          <Link href={existing ? `/invoices/${existing.id}` : '/invoices'} className="btn btn-secondary">
+            بازگشت
           </Link>
           <SubmitButton className="btn btn-primary" pending={submitting} pendingLabel="در حال ذخیره...">
             <Save className="h-4 w-4" />
-            {status === 'DRAFT' ? 'ذخیره پیش‌نویس' : 'ثبت نهایی سند'}
+            ذخیره {docLabel}
           </SubmitButton>
         </div>
       </div>
@@ -374,9 +453,7 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
       {(clientError || state.message) && (
         <div
           className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${
-            state.ok
-              ? 'alert-success'
-              : 'alert-danger'
+            state.ok && !clientError ? 'alert-success' : 'alert-danger'
           }`}
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -393,56 +470,25 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
         </div>
       )}
 
-      <div className="card card-pad grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="lg:col-span-2">
-          <label className="label" htmlFor="customerId">
-            مشتری *
+      <div className="card card-pad grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <div>
+          <label className="label" htmlFor="docType">
+            نوع سند
           </label>
           <select
-            id="customerId"
+            id="docType"
             className="select"
-            value={customerId}
-            onChange={(event) => setCustomerId(event.target.value)}
-            required
+            value={docType}
+            onChange={(event) => setDocType(event.target.value as DocType)}
           >
-            <option value="">انتخاب مشتری...</option>
-            {customers.map((customer) => (
-              <option key={customer.id} value={customer.id}>
-                {formatPersianText(customer.name)} — {toPersianDigits(customer.mobile)}
-                {customer.companyOrProject
-                  ? ` — ${formatPersianText(customer.companyOrProject)}`
-                  : ''}
-              </option>
-            ))}
+            <option value="PROFORMA">{DOC_TYPE_LABEL.PROFORMA}</option>
+            <option value="INVOICE">{DOC_TYPE_LABEL.INVOICE}</option>
           </select>
-          {selectedCustomer && (
-            <p className="field-hint">
-              موبایل: <span className="numeric">{toPersianDigits(selectedCustomer.mobile)}</span>
-              {selectedCustomer.secondaryPhone ? (
-                <>
-                  {' '}
-                  · تماس دوم:{' '}
-                  <span className="numeric">{toPersianDigits(selectedCustomer.secondaryPhone)}</span>
-                </>
-              ) : null}
-              {selectedCustomer.nationalId ? (
-                <>
-                  {' '}
-                  · شناسه/کد ملی:{' '}
-                  <span className="numeric">{toPersianDigits(selectedCustomer.nationalId)}</span>
-                </>
-              ) : null}
-              {selectedCustomer.city ? ` · شهر: ${formatPersianText(selectedCustomer.city)}` : ''}
-              {selectedCustomer.address
-                ? ` — ${formatPersianText(selectedCustomer.address)}`
-                : ''}
-            </p>
-          )}
         </div>
 
         <div>
           <label className="label" htmlFor="issueDate">
-            تاریخ صدور *
+            تاریخ *
           </label>
           <input
             id="issueDate"
@@ -450,24 +496,50 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
             dir="ltr"
             value={toPersianDigits(issueDate)}
             onChange={(event) => setIssueDate(toEnglishDigits(event.target.value))}
-            placeholder="۱۴۰۵/۰۸/۲۸"
+            placeholder="۱۴۰۵/۰۹/۱۸"
             required
           />
         </div>
 
         <div>
-          <label className="label" htmlFor="validDays">
-            مدت اعتبار (روز)
+          <span className="label">شرایط و نحوه فروش</span>
+          <div className="flex h-[38px] items-center gap-3 text-xs">
+            {(['CASH', 'CREDIT'] as SaleType[]).map((item) => (
+              <label key={item} className="flex items-center gap-1">
+                <input
+                  type="radio"
+                  name="saleType"
+                  className="h-4 w-4"
+                  checked={saleType === item}
+                  onChange={() => setSaleType(item)}
+                />
+                {SALE_TYPE_LABEL[item]}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="label" htmlFor="vatRate">
+            مالیات و عوارض (٪)
           </label>
-          <NumberField
-            id="validDays"
-            className="input numeric"
-            allowDecimal={false}
-            inputMode="numeric"
-            value={validDays}
-            onValueChange={setValidDays}
-          />
-          <p className="field-hint">اعتبار تا: {validUntilLabel}</p>
+          <div className="flex items-center gap-2">
+            <NumberField
+              id="vatRate"
+              className="input numeric"
+              value={vatRate}
+              onValueChange={setVatRate}
+            />
+            <label className="flex items-center gap-1 whitespace-nowrap text-xs">
+              <input
+                type="checkbox"
+                className="h-4 w-4"
+                checked={includeVat}
+                onChange={(event) => setIncludeVat(event.target.checked)}
+              />
+              اعمال
+            </label>
+          </div>
         </div>
 
         <div>
@@ -489,23 +561,8 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
         </div>
 
         <div>
-          <label className="label" htmlFor="currency">
-            واحد پول
-          </label>
-          <select
-            id="currency"
-            className="select"
-            value={currency}
-            onChange={(event) => setCurrency(event.target.value as 'TOMAN' | 'RIAL')}
-          >
-            <option value="TOMAN">تومان</option>
-            <option value="RIAL">ریال</option>
-          </select>
-        </div>
-
-        <div>
           <label className="label" htmlFor="letterheadType">
-            نوع سربرگ پیش‌فاکتور
+            سربرگ
           </label>
           <select
             id="letterheadType"
@@ -517,347 +574,371 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
             <option value="MISC">سربرگ متفرقه</option>
           </select>
         </div>
+      </div>
 
-        <div>
-          <label className="label" htmlFor="vatRate">
-            درصد مالیات
-          </label>
-          <div className="flex items-center gap-2">
-            <NumberField
-              id="vatRate"
-              className="input numeric"
-              value={vatRate}
-              onValueChange={setVatRate}
-            />
-            <label className="flex items-center gap-1 whitespace-nowrap text-xs">
-              <input
-                type="checkbox"
-                className="h-4 w-4"
-                checked={includeVat}
-                onChange={(event) => setIncludeVat(event.target.checked)}
-              />
-              اعمال مالیات
+      <div className="card card-pad space-y-3">
+        <h2 className="section-title">مشخصات خریدار</h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="lg:col-span-2">
+            <label className="label" htmlFor="buyer-name">
+              نام شخص حقیقی / حقوقی *
             </label>
+            <AutocompleteInput
+              id="buyer-name"
+              value={buyer.name}
+              onChange={(value) =>
+                setBuyer((current) => ({
+                  ...current,
+                  name: value,
+                  // با تغییر نام، اتصال به مشتری قبلی برداشته می‌شود (تطبیق نهایی در سرور با نام است)
+                  customerId: current.customerId && nameKey(value) === nameKey(current.name) ? current.customerId : '',
+                }))
+              }
+              options={customerOptions(buyer.name)}
+              onPick={applyCustomer}
+              placeholder="نام را تایپ کنید؛ مشتریان قبلی پیشنهاد می‌شوند"
+              required
+            />
+            {buyer.customerId ? (
+              <p className="field-hint">مشتری ثبت‌شده — تغییرات هنگام ذخیره در پروندهٔ مشتری هم اعمال می‌شود.</p>
+            ) : buyer.name.trim() ? (
+              <p className="field-hint">مشتری جدید — هنگام ذخیرهٔ سند خودکار ثبت می‌شود.</p>
+            ) : null}
           </div>
+          {buyerField('economicCode', 'کد اقتصادی', { ltr: true })}
+          {buyerField('nationalId', 'شماره ثبت / شماره ملی', { ltr: true })}
+          {buyerField('province', 'استان')}
+          {buyerField('county', 'شهرستان')}
+          {buyerField('city', 'شهر')}
+          {buyerField('postalCode', 'کد پستی', { ltr: true })}
+          {buyerField('address', 'نشانی', { span: 'sm:col-span-2' })}
+          {buyerField('phone', 'شماره تلفن / نمابر', { ltr: true })}
+          {buyerField('mobile', 'موبایل (اختیاری)', { ltr: true })}
         </div>
       </div>
 
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <h2 className="section-title">ردیف‌های کالا</h2>
+          <h2 className="section-title">مشخصات کالا یا خدمات مورد معامله</h2>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={() => setRows((current) => [...current, emptyRow()])}
           >
             <Plus className="h-3.5 w-3.5" />
-            افزودن ردیف دلخواه
+            افزودن ردیف
           </button>
         </div>
 
         <div className="table-wrap max-h-[70vh] !rounded-none !border-0">
-          <table className="data" style={{ minWidth: 1040 }}>
+          <table className="data" style={{ minWidth: 1280 }}>
             <thead className="sticky top-0 z-10">
               <tr>
                 <th style={{ width: 34 }}>ردیف</th>
-                <th style={{ width: 118 }}>کالای کاتالوگ</th>
-                <th style={{ width: 72 }}>کد کالا</th>
-                <th style={{ width: 112 }}>نام کالا *</th>
-                <th style={{ width: 86 }}>مشخصات</th>
-                <th style={{ width: 54 }}>سایز</th>
-                <th style={{ width: 104 }}>واحد</th>
-                <th style={{ width: 74 }}>وزن واحد (ک‌گ)</th>
-                <th style={{ width: 66 }}>مقدار</th>
-                <th style={{ width: 118 }}>
-                  قیمت واحد ({currency === 'RIAL' ? 'ریال' : 'تومان'}) *
-                </th>
-                <th style={{ width: 88 }}>مبلغ ردیف</th>
+                <th style={{ width: 230 }}>شرح کالا یا خدمات *</th>
+                <th style={{ width: 62 }}>تعداد شاخه</th>
+                <th style={{ width: 62 }}>طول شاخه (متر)</th>
+                <th style={{ width: 82 }}>تعداد / مقدار *</th>
+                <th style={{ width: 92 }}>واحد</th>
+                <th style={{ width: 112 }}>مبلغ واحد ({currencyLabel}) *</th>
+                <th style={{ width: 110 }}>مبلغ کل</th>
+                <th style={{ width: 96 }}>مبلغ تخفیف</th>
+                <th style={{ width: 110 }}>پس از تخفیف</th>
+                <th style={{ width: 96 }}>مالیات و عوارض</th>
+                <th style={{ width: 118 }}>جمع کل با مالیات</th>
                 <th style={{ width: 84 }}>ترتیب / حذف</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row, index) => {
-                const catalogProduct = row.productId
-                  ? products.find((item) => item.id === row.productId)
-                  : undefined;
-                const catalogPrice = catalogProduct ? toNumber(catalogProduct.unitPrice) : 0;
-                const autoUnitWeight =
-                  row.unit === 'KILOGRAM' ? '۱' : row.unit === 'TON' ? '۱٬۰۰۰' : null;
-
+                const line = totals.lines[index];
                 return (
-                <tr key={row.key}>
-                  <td className="numeric text-center">{formatNumber(index + 1, 0)}</td>
-                  <td>
-                    <ProductPicker
-                      products={products}
-                      value={row.productId}
-                      onChange={(productId) => applyProduct(row.key, productId)}
-                      ariaLabel={`انتخاب کالای ردیف ${index + 1} از کاتالوگ`}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      className="input numeric !py-1.5 text-xs"
-                      dir="ltr"
-                      value={row.sku}
-                      onChange={(event) => updateRow(row.key, { sku: event.target.value })}
-                      placeholder="کد"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      className="input !py-1.5 text-xs"
-                      value={row.productName}
-                      onChange={(event) => updateRow(row.key, { productName: event.target.value })}
-                      placeholder="نام کالا"
-                      required
-                    />
-                  </td>
-                  <td>
-                    <input
-                      className="input !py-1.5 text-xs"
-                      value={row.specs}
-                      onChange={(event) => updateRow(row.key, { specs: event.target.value })}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      className="input !py-1.5 text-xs"
-                      value={row.size}
-                      onChange={(event) => updateRow(row.key, { size: event.target.value })}
-                    />
-                  </td>
-                  <td>
-                    <select
-                      className="select !px-1.5 !py-1.5 text-xs"
-                      value={row.unit}
-                      onChange={(event) =>
-                        updateRow(row.key, { unit: event.target.value as UnitType })
-                      }
-                    >
-                      {UNITS.map((unit) => (
-                        <option key={unit} value={unit}>
-                          {UNIT_LABEL[unit]}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    {autoUnitWeight ? (
-                      <div className="muted numeric px-1 text-center text-[11px]">
-                        خودکار ({autoUnitWeight})
-                      </div>
-                    ) : (
+                  <tr key={row.key}>
+                    <td className="numeric text-center">{formatNumber(index + 1, 0)}</td>
+                    <td>
+                      <AutocompleteInput
+                        className="input !py-1.5 text-xs"
+                        value={row.productName}
+                        onChange={(value) => updateRow(row.key, { productName: value })}
+                        options={productOptions(row.productName)}
+                        onPick={(memoryId) => applyMemory(row.key, memoryId)}
+                        placeholder="مثلاً قوطی 40*40*2"
+                        ariaLabel={`شرح کالای ردیف ${index + 1}`}
+                        showOnEmpty
+                        required
+                      />
+                    </td>
+                    <td>
                       <NumberField
                         className="input numeric !py-1.5 text-xs"
-                        value={row.weightKg}
-                        onValueChange={(next) => updateRow(row.key, { weightKg: next })}
+                        value={row.branchCount}
+                        onValueChange={(next) => updateRow(row.key, { branchCount: next })}
+                        aria-label="تعداد شاخه"
                       />
-                    )}
-                  </td>
-                  <td>
-                    <NumberField
-                      className="input numeric !py-1.5 text-xs"
-                      value={row.quantity}
-                      onValueChange={(next) => updateRow(row.key, { quantity: next })}
-                    />
-                  </td>
-                  <td>
-                    <NumberField
-                      className="input numeric !py-1.5 text-xs"
-                      value={row.unitPrice}
-                      placeholder="ورود قیمت واحد"
-                      onValueChange={(next) => updateRow(row.key, { unitPrice: next })}
-                    />
-                    {catalogPrice > 0 && row.unitPrice !== catalogProduct?.unitPrice && (
-                      <button
-                        type="button"
-                        className="numeric mt-0.5 block text-[10px] text-accent-600 hover:underline"
-                        onClick={() =>
-                          updateRow(row.key, { unitPrice: catalogProduct?.unitPrice ?? '' })
+                    </td>
+                    <td>
+                      <NumberField
+                        className="input numeric !py-1.5 text-xs"
+                        value={row.lengthMeters}
+                        onValueChange={(next) => updateRow(row.key, { lengthMeters: next })}
+                        aria-label="طول شاخه"
+                      />
+                    </td>
+                    <td>
+                      <NumberField
+                        className="input numeric !py-1.5 text-xs"
+                        value={row.quantity}
+                        onValueChange={(next) => updateRow(row.key, { quantity: next })}
+                        aria-label="تعداد یا مقدار"
+                      />
+                    </td>
+                    <td>
+                      <select
+                        className="select !px-1.5 !py-1.5 text-xs"
+                        value={row.unit}
+                        onChange={(event) =>
+                          updateRow(row.key, { unit: event.target.value as UnitType })
                         }
+                        aria-label="واحد"
                       >
-                        قیمت پایه: {formatNumber(catalogPrice, 0)}
-                      </button>
-                    )}
-                  </td>
-                  <td className="numeric font-semibold">
-                    {formatNumber(totals.lines[index] ?? 0, 0)}
-                  </td>
-                  <td className="!px-1">
-                    <div className="flex flex-nowrap items-center justify-center gap-0">
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm !px-1"
-                        onClick={() => moveRow(index, -1)}
-                        disabled={index === 0}
-                        aria-label="انتقال ردیف به بالا"
-                        title="بالا"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm !px-1"
-                        onClick={() => moveRow(index, 1)}
-                        disabled={index === rows.length - 1}
-                        aria-label="انتقال ردیف به پایین"
-                        title="پایین"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm !px-1 text-danger"
-                        onClick={() =>
-                          setRows((current) =>
-                            current.length === 1
-                              ? current
-                              : current.filter((item) => item.key !== row.key),
-                          )
-                        }
-                        disabled={rows.length === 1}
-                        aria-label="حذف ردیف"
-                        title="حذف"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+                        {UNITS.map((unit) => (
+                          <option key={unit} value={unit}>
+                            {UNIT_LABEL[unit]}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <NumberField
+                        className="input numeric !py-1.5 text-xs"
+                        value={row.unitPrice}
+                        placeholder="مبلغ واحد"
+                        onValueChange={(next) => updateRow(row.key, { unitPrice: next })}
+                        aria-label="مبلغ واحد"
+                      />
+                    </td>
+                    <td className="numeric">{formatNumber(line?.lineTotal ?? 0, 0)}</td>
+                    <td>
+                      <NumberField
+                        className="input numeric !py-1.5 text-xs"
+                        value={row.lineDiscount}
+                        placeholder="۰"
+                        allowDecimal={false}
+                        onValueChange={(next) => updateRow(row.key, { lineDiscount: next })}
+                        aria-label="مبلغ تخفیف"
+                      />
+                    </td>
+                    <td className="numeric">{formatNumber(line?.afterDiscount ?? 0, 0)}</td>
+                    <td className="numeric">{formatNumber(line?.lineVat ?? 0, 0)}</td>
+                    <td className="numeric font-semibold">
+                      {formatNumber(line?.lineGrandTotal ?? 0, 0)}
+                    </td>
+                    <td className="!px-1">
+                      <div className="flex flex-nowrap items-center justify-center gap-0">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm !px-1"
+                          onClick={() => moveRow(index, -1)}
+                          disabled={index === 0}
+                          aria-label="انتقال ردیف به بالا"
+                          title="بالا"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm !px-1"
+                          onClick={() => moveRow(index, 1)}
+                          disabled={index === rows.length - 1}
+                          aria-label="انتقال ردیف به پایین"
+                          title="پایین"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm !px-1 text-danger"
+                          onClick={() =>
+                            setRows((current) =>
+                              current.length === 1
+                                ? current
+                                : current.filter((item) => item.key !== row.key),
+                            )
+                          }
+                          disabled={rows.length === 1}
+                          aria-label="حذف ردیف"
+                          title="حذف"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
                 );
               })}
             </tbody>
+            <tfoot>
+              <tr className="font-bold">
+                <td colSpan={7} className="text-left">
+                  جمع کل
+                </td>
+                <td className="numeric">{formatNumber(totals.itemsSubtotal, 0)}</td>
+                <td className="numeric">{formatNumber(totals.itemsDiscount, 0)}</td>
+                <td className="numeric">{formatNumber(totals.netSubtotal, 0)}</td>
+                <td className="numeric">{formatNumber(totals.vatAmount, 0)}</td>
+                <td className="numeric">
+                  {formatNumber(totals.itemsSubtotal - totals.itemsDiscount + totals.vatAmount, 0)}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="card card-pad space-y-3 lg:col-span-2">
-          <h2 className="section-title">شرایط و توضیحات</h2>
-          <div>
-            <label className="label" htmlFor="paymentTerms">
-              شرایط پرداخت
-            </label>
-            <textarea
-              id="paymentTerms"
-              className="textarea"
-              rows={2}
-              value={paymentTerms}
-              onChange={(event) => setPaymentTerms(event.target.value)}
-            />
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {PAYMENT_TERMS_SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => setPaymentTerms(suggestion)}
-                  className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-steel-700 transition-colors hover:border-accent-600 hover:text-accent-600"
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <label className="label" htmlFor="deliveryTerms">
-              شرایط تحویل
-            </label>
-            <textarea
-              id="deliveryTerms"
-              className="textarea"
-              rows={2}
-              value={deliveryTerms}
-              onChange={(event) => setDeliveryTerms(event.target.value)}
-            />
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {DELIVERY_TERMS_SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => setDeliveryTerms(suggestion)}
-                  className="rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-steel-700 transition-colors hover:border-accent-600 hover:text-accent-600"
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          </div>
+          <h2 className="section-title">توضیحات و شرایط</h2>
           <div>
             <label className="label" htmlFor="notes">
-              توضیحات
+              توضیحات (چاپ در پایین سند)
             </label>
             <textarea
               id="notes"
               className="textarea"
-              rows={2}
+              rows={7}
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
             />
+            {defaults.notes && notes !== defaults.notes ? (
+              <button
+                type="button"
+                className="mt-1 text-[11px] text-accent-600 hover:underline"
+                onClick={() => setNotes(defaults.notes ?? '')}
+              >
+                بازگرداندن متن پیش‌فرض تنظیمات
+              </button>
+            ) : null}
           </div>
+
+          <details className="rounded-lg border border-line p-3">
+            <summary className="cursor-pointer text-xs font-semibold">
+              موارد اختیاری (خارج از فرم رسمی)
+            </summary>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="validDays">
+                  مدت اعتبار (روز)
+                </label>
+                <NumberField
+                  id="validDays"
+                  className="input numeric"
+                  allowDecimal={false}
+                  value={validDays}
+                  onValueChange={setValidDays}
+                />
+                <p className="field-hint">اعتبار تا: {validUntilLabel}</p>
+              </div>
+              <div>
+                <label className="label" htmlFor="currency">
+                  واحد پول
+                </label>
+                <select
+                  id="currency"
+                  className="select"
+                  value={currency}
+                  onChange={(event) => setCurrency(event.target.value as 'TOMAN' | 'RIAL')}
+                >
+                  <option value="RIAL">ریال</option>
+                  <option value="TOMAN">تومان</option>
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="transportCost">
+                  هزینه حمل (به جمع کل افزوده می‌شود)
+                </label>
+                <NumberField
+                  id="transportCost"
+                  className="input numeric"
+                  value={transportCost}
+                  onValueChange={setTransportCost}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="discountAmount">
+                  تخفیف کلی سند (ترجیحاً از تخفیف ردیفی استفاده کنید)
+                </label>
+                <NumberField
+                  id="discountAmount"
+                  className="input numeric"
+                  value={discountAmount}
+                  onValueChange={setDiscountAmount}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="paymentTerms">
+                  شرایط پرداخت
+                </label>
+                <textarea
+                  id="paymentTerms"
+                  className="textarea"
+                  rows={2}
+                  value={paymentTerms}
+                  onChange={(event) => setPaymentTerms(event.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="deliveryTerms">
+                  شرایط تحویل
+                </label>
+                <textarea
+                  id="deliveryTerms"
+                  className="textarea"
+                  rows={2}
+                  value={deliveryTerms}
+                  onChange={(event) => setDeliveryTerms(event.target.value)}
+                />
+              </div>
+            </div>
+          </details>
         </div>
 
         <div className="card card-pad space-y-3 lg:sticky lg:top-4 lg:self-start">
           <h2 className="section-title">خلاصه مالی</h2>
-
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <label htmlFor="transportCost" className="muted">
-              هزینه حمل
-            </label>
-            <NumberField
-              id="transportCost"
-              className="input numeric max-w-[130px] !py-1.5 text-left"
-              value={transportCost}
-              onValueChange={setTransportCost}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <label htmlFor="discountAmount" className="muted">
-              تخفیف
-            </label>
-            <NumberField
-              id="discountAmount"
-              className="input numeric max-w-[130px] !py-1.5 text-left"
-              value={discountAmount}
-              onValueChange={setDiscountAmount}
-            />
-          </div>
-
-          <div className="divider" />
-
           <div className="flex items-center justify-between text-xs">
-            <span className="muted">جمع کالاها</span>
-            <span className="numeric font-semibold">
-              {formatCurrency(totals.itemsSubtotal, currency)}
+            <span className="muted">جمع مبلغ کل</span>
+            <span className="numeric font-semibold">{formatCurrency(totals.itemsSubtotal, currency)}</span>
+          </div>
+          <div className="flex items-center justify-between text-xs">
+            <span className="muted">جمع تخفیف</span>
+            <span className="numeric font-semibold text-danger">
+              {formatCurrency(totals.itemsDiscount, currency)}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
-            <span className="muted">مالیات {includeVat ? `(${formatNumber(vatRate, 0)}٪)` : '— معاف'}</span>
+            <span className="muted">
+              جمع مالیات و عوارض {includeVat ? `(${formatNumber(vatRate, 2)}٪)` : '— اعمال نشده'}
+            </span>
             <span className="numeric font-semibold">{formatCurrency(totals.vatAmount, currency)}</span>
           </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="muted">هزینه حمل</span>
-            <span className="numeric font-semibold">{formatCurrency(totals.transport, currency)}</span>
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="muted">تخفیف</span>
-            <span className="numeric font-semibold text-danger">
-              {formatCurrency(totals.discount, currency)}
-            </span>
-          </div>
-          {totals.totalWeightKg > 0 && (
+          {totals.transport > 0 && (
             <div className="flex items-center justify-between text-xs">
-              <span className="muted">وزن کل محموله</span>
-              <span className="numeric font-semibold">
-                {formatNumber(totals.totalWeightKg, 2)} کیلوگرم
+              <span className="muted">هزینه حمل</span>
+              <span className="numeric font-semibold">{formatCurrency(totals.transport, currency)}</span>
+            </div>
+          )}
+          {totals.discount > 0 && (
+            <div className="flex items-center justify-between text-xs">
+              <span className="muted">تخفیف کلی</span>
+              <span className="numeric font-semibold text-danger">
+                {formatCurrency(totals.discount, currency)}
               </span>
             </div>
           )}
 
           <div className="rounded-lg bg-surface-2 p-3">
             <div className="flex items-center justify-between text-sm font-extrabold">
-              <span>مبلغ نهایی</span>
+              <span>جمع کل</span>
               <span className="numeric">{formatCurrency(totals.grandTotal, currency)}</span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-steel-600">
@@ -871,7 +952,7 @@ export function InvoiceEditor({ customers, products, defaults, existing }: Props
             pendingLabel="در حال ذخیره..."
           >
             <Save className="h-4 w-4" />
-            ذخیره پیش‌فاکتور
+            ذخیره {docLabel}
           </SubmitButton>
         </div>
       </div>

@@ -1,6 +1,8 @@
 import type {
   Currency,
   CustomerType,
+  DocType,
+  SaleType,
   QuotationStatus,
   Role,
   UnitType,
@@ -27,12 +29,28 @@ export const STATUS_BADGE: Record<QuotationStatus, string> = {
   EXPIRED: 'badge badge-amber',
 };
 
+/** ترتیب کلیدها همان ترتیب فهرست کشویی واحد است. */
 export const UNIT_LABEL: Record<UnitType, string> = {
   KILOGRAM: 'کیلوگرم',
+  PIECE: 'عدد',
+  SHEET: 'برگ',
   BRANCH: 'شاخه',
   METER: 'متر',
-  SHEET: 'برگ',
+  LINEAR_METER: 'متر طول',
   TON: 'تن',
+  FLOOR: 'طبقه',
+  SQUARE_METER: 'مترمربع',
+  SERVICE: 'سرویس',
+};
+
+export const DOC_TYPE_LABEL: Record<DocType, string> = {
+  PROFORMA: 'پیش فاکتور',
+  INVOICE: 'فاکتور فروش',
+};
+
+export const SALE_TYPE_LABEL: Record<SaleType, string> = {
+  CASH: 'نقدی',
+  CREDIT: 'غیر نقدی',
 };
 
 export const CUSTOMER_TYPE_LABEL: Record<CustomerType, string> = {
