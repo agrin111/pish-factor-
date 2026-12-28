@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   output: 'standalone',
-  serverExternalPackages: ['pdfkit', 'nodemailer'],
+  serverExternalPackages: ['pdfkit', 'nodemailer', 'exceljs'],
   outputFileTracingIncludes: {
     '/api/**': ['./assets/fonts/**'],
   },
