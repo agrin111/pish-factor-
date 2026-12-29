@@ -92,7 +92,7 @@ export async function GET(request: Request) {
   return new Response(csv, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="sales-report-${formatJalali(from).replace(/[^0-9۰-۹]/g, '')}.csv"`,
+      'Content-Disposition': `attachment; filename="sales-report-${formatJalali(from).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[^0-9]/g, '')}.csv"`,
       'Cache-Control': 'no-store',
     },
   });

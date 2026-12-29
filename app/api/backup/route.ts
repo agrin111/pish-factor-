@@ -78,7 +78,7 @@ export async function GET() {
   return new Response(JSON.stringify(payload, null, 2), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': `attachment; filename="pishfactor-backup-${formatJalali(new Date()).replace(/[^0-9۰-۹]/g, '')}.json"`,
+      'Content-Disposition': `attachment; filename="pishfactor-backup-${formatJalali(new Date()).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[^0-9]/g, '')}.json"`,
       'Cache-Control': 'no-store',
     },
   });
