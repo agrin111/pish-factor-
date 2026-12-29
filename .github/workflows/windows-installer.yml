@@ -27,6 +27,7 @@ on:
       - 'public/**'
       - 'types/**'
       - 'scripts/build-desktop.mjs'
+      - 'scripts/after-pack.cjs'
       - 'electron-builder.yml'
       - 'package.json'
       - 'package-lock.json'
@@ -115,24 +116,43 @@ jobs:
       - name: ساخت نصب‌کننده و نسخه پرتابل ویندوز
         run: npm run desktop:build
 
-      - name: بارگذاری خروجی‌ها به عنوان Artifact
+      - name: گزارش حجم فایل‌های خروجی
+        shell: pwsh
+        run: |
+          Get-ChildItem release -File | Sort-Object Length -Descending |
+            Format-Table Name, @{ Name = 'MB'; Expression = { [math]::Round($_.Length / 1MB, 1) } } -AutoSize
+          $unpacked = (Get-ChildItem release/win-unpacked -Recurse -File | Measure-Object Length -Sum).Sum
+          Write-Host ("win-unpacked: {0:N1} MB" -f ($unpacked / 1MB))
+
+      # هر خروجی یک Artifact جداگانه دارد تا کاربر فقط همان یک فایل لازم را دانلود کند.
+      # فایل‌های exe خودشان فشرده‌اند؛ compression-level: 0 فقط زمان بارگذاری را کم می‌کند.
+      - name: بارگذاری نصب‌کننده (Setup)
         uses: actions/upload-artifact@v4
         with:
-          name: AghrinPishFactor-Windows
-          path: |
-            release/*.exe
-            release/*.blockmap
-            release/latest.yml
+          name: AghrinPishFactor-Setup
+          path: release/AghrinPishFactor-Setup-*.exe
           if-no-files-found: error
+          compression-level: 0
           retention-days: 30
 
-      - name: بارگذاری نسخه بدون نصب (پوشه آماده اجرا)
+      - name: بارگذاری نسخه پرتابل (Portable)
         uses: actions/upload-artifact@v4
         with:
-          name: AghrinPishFactor-NoInstall
-          path: release/win-unpacked/**
+          name: AghrinPishFactor-Portable
+          path: release/AghrinPishFactor-Portable-*.exe
           if-no-files-found: error
-          include-hidden-files: true
+          compression-level: 0
+          retention-days: 30
+
+      # فایل‌های کوچک آپدیت خودکار (برای بررسی/انتشار دستی؛ کاربر عادی لازم ندارد)
+      - name: بارگذاری فایل‌های آپدیت خودکار
+        uses: actions/upload-artifact@v4
+        with:
+          name: AghrinPishFactor-UpdateFiles
+          path: |
+            release/latest.yml
+            release/*.blockmap
+          if-no-files-found: warn
           retention-days: 30
 
       - name: انتشار در GitHub Releases (برای به‌روزرسانی خودکار)
