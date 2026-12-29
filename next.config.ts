@@ -2,6 +2,8 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  // برنامه از بهینه‌سازی تصویر next/image استفاده نمی‌کند؛ sharp در بسته ویندوز حذف می‌شود
+  images: { unoptimized: true },
   serverExternalPackages: ['pdfkit', 'nodemailer', 'exceljs'],
   outputFileTracingIncludes: {
     '/api/**': ['./assets/fonts/**'],
