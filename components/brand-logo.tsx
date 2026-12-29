@@ -14,7 +14,7 @@ export function BrandLogo({ logoDataUrl, size = 'md', variant = 'dark' }: BrandL
   if (logoDataUrl) {
     return (
       <span
-        className="inline-flex items-center justify-center overflow-hidden rounded-lg bg-white"
+        className="logo-plate inline-flex items-center justify-center overflow-hidden rounded-lg bg-white"
         style={{ width: dimension, height: dimension }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -143,8 +143,9 @@ export default async function InvoiceDetailPage({
         />
       </div>
 
-      <div className="no-print card card-pad">
+      <div className="no-print flex justify-end">
         <InvoiceActions
+          variant="detail"
           id={quotation.id}
           documentNumber={quotation.number}
           customerName={quotation.customerName}

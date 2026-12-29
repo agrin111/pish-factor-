@@ -22,6 +22,9 @@ interface AutocompleteInputProps {
   ariaLabel?: string;
   /** نمایش پیشنهادها حتی وقتی کادر خالی است (پرکاربردترین‌ها) */
   showOnEmpty?: boolean;
+  /** برای پیمایش صفحه‌کلید در جدول اقلام */
+  dataRow?: number;
+  dataCol?: string;
 }
 
 /**
@@ -40,6 +43,8 @@ export function AutocompleteInput({
   required,
   ariaLabel,
   showOnEmpty = false,
+  dataRow,
+  dataCol,
 }: AutocompleteInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -87,6 +92,8 @@ export function AutocompleteInput({
         placeholder={placeholder}
         required={required}
         aria-label={ariaLabel}
+        data-row={dataRow}
+        data-col={dataCol}
         aria-autocomplete="list"
         aria-expanded={visible}
         autoComplete="off"

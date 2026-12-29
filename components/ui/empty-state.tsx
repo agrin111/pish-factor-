@@ -17,20 +17,22 @@ export function EmptyState({
   return (
     <div
       className={[
-        'rounded-[14px] border border-dashed border-line-strong bg-white px-6 py-10 text-center',
+        'rounded-[16px] border border-dashed border-line-strong bg-white/70 px-6 py-14 text-center',
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     >
       {Icon ? (
-        <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-surface text-steel-400">
+        <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-surface text-ink-700">
           <Icon className="h-5 w-5" aria-hidden="true" />
         </span>
       ) : null}
-      <p className="text-sm font-semibold text-ink-900">{title}</p>
-      {hint ? <p className="muted mx-auto mt-1 max-w-md text-xs leading-relaxed">{hint}</p> : null}
-      {action ? <div className="mt-4 flex justify-center gap-2">{action}</div> : null}
+      <p className="text-[0.95rem] font-semibold text-ink-900">{title}</p>
+      {hint ? (
+        <p className="muted mx-auto mt-1.5 max-w-md text-[0.8rem] leading-relaxed">{hint}</p>
+      ) : null}
+      {action ? <div className="mt-5 flex flex-wrap justify-center gap-2">{action}</div> : null}
     </div>
   );
 }
