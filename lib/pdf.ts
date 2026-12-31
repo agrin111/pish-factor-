@@ -3,9 +3,16 @@ import path from 'node:path';
 import PDFDocument from 'pdfkit';
 import bidiFactory from 'bidi-js';
 import { ArabicShaper } from 'arabic-persian-reshaper';
-import type { CompanySettings, Quotation, QuotationItem } from '@prisma/client';
-import { buildOfficialDocument, officialColumns, type OfficialParty } from '@/lib/official-document';
+import type { CompanySettings, Quotation, QuotationItem, QuotationPayment } from '@prisma/client';
+import {
+  buildOfficialDocument,
+  cellDisplay,
+  totalDisplay,
+  type OfficialParty,
+} from '@/lib/official-document';
 import { formatAmount, formatQty } from '@/lib/invoice-format';
+import { COLUMN_WEIGHT } from '@/lib/doc-types';
+import { CONTRACTING_COLUMNS, contractingDisplayRows, contractingFooter } from '@/lib/contracting-format';
 
 const bidi = bidiFactory();
 
@@ -70,6 +77,7 @@ function fontPath(file: string): string {
 
 export interface PdfQuotation extends Quotation {
   items: QuotationItem[];
+  payments?: QuotationPayment[];
 }
 
 /** متن بدون تبدیل ارقام (ارقام لاتین با جداکنندهٔ هزارگان مثل برگهٔ اکسل) */
@@ -80,10 +88,19 @@ function plain(value: string | null | undefined): string {
     .trim();
 }
 
-// ابعاد پایه: A4 افقی (پوینت). A5 افقی با مقیاس کوچک‌تر از همین طرح ساخته می‌شود.
-const BASE_W = 841.89;
-const BASE_H = 595.28;
+// ابعاد پایه: A4 افقی یا عمودی (پوینت، بسته به نوع سند). A5 با مقیاس کوچک‌تر از همین طرح ساخته می‌شود.
+const A4_LONG = 841.89;
+const A4_SHORT = 595.28;
 const A5_SCALE = 595.28 / 841.89;
+
+function imageBuffer(dataUrl: string | null | undefined): Buffer | null {
+  if (!dataUrl?.startsWith('data:image/')) return null;
+  try {
+    return Buffer.from(dataUrl.split(',')[1] ?? '', 'base64');
+  } catch {
+    return null;
+  }
+}
 
 export async function renderQuotationPdf(
   quotation: PdfQuotation,
@@ -93,9 +110,11 @@ export async function renderQuotationPdf(
   const paperSize: PaperSize = options?.paperSize === 'A5' ? 'A5' : 'A4';
   const scale = paperSize === 'A5' ? A5_SCALE : 1;
   const model = buildOfficialDocument(quotation, company);
+  const spec = model.spec;
+  const portrait = spec.orientation === 'portrait';
 
-  const W = BASE_W;
-  const H = BASE_H;
+  const W = portrait ? A4_SHORT : A4_LONG;
+  const H = portrait ? A4_LONG : A4_SHORT;
   const M = 22;
   const CW = W - M * 2;
   const BOTTOM = H - M - 12;
@@ -190,21 +209,22 @@ export async function renderQuotationPdf(
   const drawHeader = (top: number): number => {
     const headerH = 54;
     // لوگو (همان تصویر تنظیمات، بدون تغییر)
-    const logoW = 78;
+    const logoW = portrait ? 70 : 78;
     const logoH = 52;
-    if (model.logoDataUrl?.startsWith('data:image/')) {
+    const logo = imageBuffer(model.logoDataUrl);
+    if (logo) {
       try {
-        const buffer = Buffer.from(model.logoDataUrl.split(',')[1] ?? '', 'base64');
-        doc.image(buffer, W - M - logoW, top + 3, { fit: [logoW, logoH], align: 'center', valign: 'center' });
+        doc.image(logo, W - M - logoW, top + 3, { fit: [logoW, logoH], align: 'center', valign: 'center' });
       } catch {
         /* تصویر نامعتبر نادیده گرفته می‌شود */
       }
     }
+    const metaW = portrait ? 150 : 180;
+    const titleW = CW - metaW - logoW - 24;
+    const titleX = M + metaW + 12;
+    write(model.title, titleX, top + 6, titleW, { align: 'center', size: portrait ? 17 : 20, font: 'faBold', color: NAVY });
+    write(model.seller.name, titleX, top + 36, titleW, { align: 'center', size: 9.5, color: MUTED });
 
-    write(model.title, M + 200, top + 6, CW - 400, { align: 'center', size: 20, font: 'faBold', color: NAVY });
-    write(model.seller.name, M + 200, top + 36, CW - 400, { align: 'center', size: 9.5, color: MUTED });
-
-    const metaW = 180;
     box(M, top + 6, metaW, 44, SURFACE);
     write(`شماره سریال : ${model.number}`, M + 6, top + 12, metaW - 12, { size: 10, font: 'faBold', color: NAVY });
     write(`تاریخ : ${model.dateLabel}`, M + 6, top + 30, metaW - 12, { size: 10, font: 'faBold', color: NAVY });
@@ -218,8 +238,32 @@ export async function renderQuotationPdf(
     return y + h;
   };
 
+  type PartyCell = { label: string; value: string; share: number };
+
+  const drawCells = (rows: PartyCell[][], y: number): number => {
+    let cy = y;
+    const rowH = 16;
+    for (const row of rows) {
+      let right = W - M;
+      for (const cell of row) {
+        const w = CW * cell.share;
+        const x = right - w;
+        box(x, cy, w, rowH);
+        doc.font('fa').fontSize(8);
+        const labelW = cell.label
+          ? Math.min(w * 0.6, doc.widthOfString(fa(cell.label), { features: ['rtla'] }) + 4)
+          : 0;
+        if (cell.label) write(cell.label, right - 4 - labelW, cy + 3, labelW, { size: 8, color: MUTED });
+        write(cell.value, x + 4, cy + 2.7, w - labelW - 12, { size: 8.5, font: 'faMedium', color: NAVY });
+        right = x;
+      }
+      cy += rowH;
+    }
+    return cy;
+  };
+
   /** ردیف‌های یک بلوک مشخصات: هر خانه برچسب + مقدار، از راست به چپ */
-  const partyRows = (party: OfficialParty): { label: string; value: string; share: number }[][] => [
+  const partyRows = (party: OfficialParty): PartyCell[][] => [
     [
       { label: 'نام شخص حقیقی / حقوقی :', value: party.name, share: 0.42 },
       { label: 'کد اقتصادی :', value: party.economicCode, share: 0.28 },
@@ -237,30 +281,56 @@ export async function renderQuotationPdf(
     ],
   ];
 
-  const drawParty = (title: string, party: OfficialParty, y: number): number => {
-    let cy = sectionBar(title, y);
-    const rowH = 16;
-    for (const row of partyRows(party)) {
-      let right = W - M;
-      for (const cell of row) {
-        const w = CW * cell.share;
-        const x = right - w;
-        box(x, cy, w, rowH);
-        doc.font('fa').fontSize(8);
-        const labelW = Math.min(w * 0.6, doc.widthOfString(fa(cell.label), { features: ['rtla'] }) + 4);
-        write(cell.label, right - 4 - labelW, cy + 3, labelW, { size: 8, color: MUTED });
-        write(cell.value, x + 4, cy + 2.7, w - labelW - 12, { size: 8.5, font: 'faMedium', color: NAVY });
-        right = x;
-      }
-      cy += rowH;
+  const drawParty = (title: string, party: OfficialParty, y: number): number =>
+    drawCells(partyRows(party), sectionBar(title, y));
+
+  const drawSimpleParty = (y: number): number => {
+    let cy = drawCells(
+      [
+        [
+          { label: '', value: model.seller.address, share: 0.68 },
+          { label: 'تلفن :', value: model.seller.phone, share: 0.32 },
+        ],
+      ],
+      y,
+    );
+    if (model.sellerSubtitle) {
+      box(M, cy, CW, 16);
+      write(model.sellerSubtitle, M, cy + 3, CW, { align: 'center', size: 8.5, color: NAVY });
+      cy += 16;
     }
-    return cy;
+    cy = sectionBar(spec.partyTitle, cy + 4);
+    return drawCells(
+      [
+        [
+          { label: `${spec.partyNameLabel} :`, value: model.buyer.name, share: 0.68 },
+          { label: 'تلفن :', value: model.buyer.phone, share: 0.32 },
+        ],
+        [{ label: `${spec.addressLabel} :`, value: model.buyer.address, share: 1 }],
+      ],
+      cy,
+    );
+  };
+
+  const drawFormParty = (y: number): number => {
+    if (!model.buyer.name && !model.buyer.address) return y;
+    return drawCells(
+      [
+        [
+          { label: `${spec.partyNameLabel} :`, value: model.buyer.name, share: 0.55 },
+          { label: `${spec.addressLabel} :`, value: model.buyer.address, share: 0.45 },
+        ],
+      ],
+      y,
+    );
   };
 
   // -------------------------------------------------------------------- table
-  const columns = officialColumns(model.currencyLabel);
-  const widths = [26, 216, 56, 52, 74, 84, 62, 84, 70];
-  widths.push(CW - widths.reduce((a, b) => a + b, 0));
+  const columns = model.contracting
+    ? CONTRACTING_COLUMNS.map((c) => ({ key: c.key as string, label: c.label, weight: c.weight }))
+    : model.columns.map((c) => ({ key: c.key as string, label: c.label, weight: COLUMN_WEIGHT[c.key] }));
+  const weightSum = columns.reduce((a, c) => a + c.weight, 0) || 1;
+  const widths = columns.map((c) => (CW * c.weight) / weightSum);
   const colX: number[] = [];
   {
     let right = W - M;
@@ -271,7 +341,7 @@ export async function renderQuotationPdf(
   }
 
   const drawTableHeader = (y: number): number => {
-    const size = 7.4;
+    const size = portrait ? 7 : 7.4;
     const lineH = size * 1.35;
     const wrapped = columns.map((col, i) => wrap(col.label, widths[i] - 6, 'faBold', size));
     const maxLines = Math.max(...wrapped.map((lines) => lines.length));
@@ -300,55 +370,121 @@ export async function renderQuotationPdf(
     return y;
   };
 
-  let y = drawHeader(M);
-  y = drawParty('مشخصات فروشنده', model.seller, y);
-  y = drawParty('مشخصات خریدار', model.buyer, y + 4);
-  y = sectionBar('مشخصات کالا یا خدمات مورد معامله', y + 4);
-  y = drawTableHeader(y);
-
-  const bodySize = 8.6;
+  const bodySize = portrait ? 8.2 : 8.6;
   const bodyLineH = bodySize * 1.45;
-  for (const row of model.rows) {
-    const cells = [
-      String(row.index),
-      row.description,
-      formatQty(row.quantity),
-      row.unit,
-      formatAmount(row.unitPrice),
-      formatAmount(row.lineTotal),
-      row.lineDiscount ? formatAmount(row.lineDiscount) : '',
-      formatAmount(row.afterDiscount),
-      formatAmount(row.lineVat),
-      formatAmount(row.lineGrandTotal),
-    ];
-    const descLines = wrap(cells[1], widths[1] - 8, 'faMedium', bodySize);
-    const h = Math.max(19, descLines.length * bodyLineH + 6);
-    if (y + h > BOTTOM) {
-      y = drawTableHeader(newPage());
-    }
-    cells.forEach((value, i) => {
-      box(colX[i], y, widths[i], h);
-      if (i === 1) {
-        const startY = y + (h - descLines.length * bodyLineH) / 2 + 1;
-        descLines.forEach((line, li) =>
-          write(line, colX[i] + 4, startY + li * bodyLineH, widths[i] - 8, {
-            size: bodySize,
-            font: 'faMedium',
-            color: NAVY,
-          }),
-        );
-      } else {
-        write(value, colX[i] + 2, y + (h - bodyLineH) / 2 + 1, widths[i] - 4, {
-          align: 'center',
+  const wrapIdx = new Set(
+    columns.map((c, i) => (c.key === 'description' || c.key === 'remark' ? i : -1)).filter((i) => i >= 0),
+  );
+
+  /** یک ردیف جدول با شکستن متن ستون‌های شرح */
+  const drawRow = (cells: string[], y: number, fill?: string): number => {
+    const wrappedCells = cells.map((value, i) =>
+      wrapIdx.has(i) ? wrap(value, widths[i] - 8, 'faMedium', bodySize) : [value],
+    );
+    const maxLines = Math.max(1, ...wrappedCells.map((l) => l.length));
+    const h = Math.max(19, maxLines * bodyLineH + 6);
+    let top = y;
+    if (top + h > BOTTOM) top = drawTableHeader(newPage());
+    cells.forEach((_, i) => {
+      box(colX[i], top, widths[i], h, fill);
+      const lines = wrappedCells[i];
+      const startY = top + (h - lines.length * bodyLineH) / 2 + 1;
+      lines.forEach((line, li) =>
+        write(line, colX[i] + (wrapIdx.has(i) ? 4 : 2), startY + li * bodyLineH, widths[i] - (wrapIdx.has(i) ? 8 : 4), {
+          align: wrapIdx.has(i) ? 'right' : 'center',
           size: bodySize,
+          font: wrapIdx.has(i) ? 'faMedium' : 'fa',
+          color: NAVY,
+        }),
+      );
+    });
+    return top + h;
+  };
+
+  /** ردیف برچسب + مبلغ در ستون آخر (یا دو ستون آخر) */
+  const labelValueRow = (label: string, value: string, y: number, strong = false, valueCols = 1): number => {
+    const h = 19;
+    let top = y;
+    if (top + h > BOTTOM) top = newPage();
+    const valueW = widths.slice(widths.length - valueCols).reduce((a, b) => a + b, 0);
+    const labelW = CW - valueW;
+    box(M + valueW, top, labelW, h, strong ? SURFACE : undefined);
+    write(label, M + valueW + 4, top + 4, labelW - 8, { size: 8.6, font: strong ? 'faBold' : 'fa', color: NAVY });
+    box(M, top, valueW, h, strong ? SURFACE : undefined);
+    write(value, M + 2, top + 4.5, valueW - 4, { align: 'center', size: 8.6, font: strong ? 'faBold' : 'fa', color: NAVY });
+    return top + h;
+  };
+
+  let y = drawHeader(M);
+  if (spec.header === 'official') {
+    y = drawParty('مشخصات فروشنده', model.seller, y);
+    y = drawParty(spec.partyTitle, model.buyer, y + 4);
+  } else if (spec.header === 'simple') {
+    y = drawSimpleParty(y);
+  } else {
+    y = drawFormParty(y);
+  }
+
+  if (model.contracting) {
+    y = drawTableHeader(y + 4);
+    const sections = contractingDisplayRows(model.contracting.input, model.contracting.result);
+    for (const section of sections) {
+      if (section.title) {
+        const lines = wrap(section.title, CW - 12, 'faBold', 8.4);
+        const h = Math.max(17, lines.length * 12 + 5);
+        if (y + h > BOTTOM) y = drawTableHeader(newPage());
+        box(M, y, CW, h, SURFACE);
+        lines.forEach((line, li) => write(line, M + 6, y + 3 + li * 12, CW - 12, { size: 8.4, font: 'faBold', color: NAVY }));
+        y += h;
+      }
+      for (const cells of section.rows) y = drawRow(cells, y);
+      y = labelValueRow('وزن آهن آلات به کار برده شده', section.weight, y, true, 2);
+    }
+    for (const line of contractingFooter(model.contracting.input, model.contracting.result, model.currencyLabel)) {
+      y = labelValueRow(line.label, line.value, y, Boolean(line.strong), 2);
+    }
+  } else {
+    y = sectionBar('مشخصات کالا یا خدمات مورد معامله', y + 4);
+    y = drawTableHeader(y);
+    const keys = model.columns.map((c) => c.key);
+    for (const row of model.rows) {
+      const cells = keys.map((key) => cellDisplay(row, key, { amount: formatAmount, qty: formatQty }));
+      y = drawRow(cells, y, row.kind !== 'GOODS' ? SURFACE : undefined);
+    }
+
+    // ردیف «جمع کل»: جمع همهٔ ردیف‌ها (بدون جمع مبالغ واحد)
+    const showLineTotals = spec.priced && !spec.payments && spec.vatMode !== 'document';
+    const totalsCells = keys.map((key) => totalDisplay(model, key, formatAmount));
+    const leading = totalsCells.findIndex((v) => v !== null);
+    if (showLineTotals && leading > 0) {
+      const totalsH = 21;
+      if (y + totalsH > BOTTOM) y = newPage();
+      const mergedW = widths.slice(0, leading).reduce((a, b) => a + b, 0);
+      box(W - M - mergedW, y, mergedW, totalsH, SURFACE);
+      write('جمع کل', W - M - mergedW, y + 4.5, mergedW, { align: 'center', size: 9.5, font: 'faBold', color: NAVY });
+      for (let i = leading; i < keys.length; i += 1) {
+        box(colX[i], y, widths[i], totalsH, SURFACE);
+        write(totalsCells[i] ?? '', colX[i] + 2, y + 5, widths[i] - 4, {
+          align: 'center',
+          size: 8.6,
+          font: 'faBold',
           color: NAVY,
         });
       }
-    });
-    y += h;
+      y += totalsH;
+    }
+    for (const line of model.summary) {
+      y = labelValueRow(line.label, formatAmount(line.amount), y, line.strong);
+    }
+    for (const adj of model.adjustments) {
+      y = labelValueRow(adj.amount < 0 ? `${adj.label} (کسر می‌شود)` : adj.label, formatAmount(Math.abs(adj.amount)), y);
+    }
+    if (model.adjustments.length) {
+      y = labelValueRow('مبلغ قابل پرداخت', formatAmount(model.grandTotal), y, true);
+    }
   }
 
-  // ------------------------------------------------------- totals and footer
+  // ------------------------------------------------------- footer
   const termsSize = 8.2;
   const termsLineH = termsSize * 1.5;
   // مثل برگهٔ اکسل، بندهای شماره‌دار پشت سر هم در یک پاراگراف چاپ می‌شوند.
@@ -356,91 +492,80 @@ export async function renderQuotationPdf(
     ? wrap(`توضیحات : ${model.termsLines.join('   ')}`, CW - 16, 'fa', termsSize)
     : [];
   const termsH = termsLines.length ? 8 + termsLines.length * termsLineH : 0;
-  const footerNeeded = 21 + model.adjustments.length * 18 + (model.adjustments.length ? 19 : 0) + 22 + termsH + 52;
-  if (y + footerNeeded > BOTTOM) {
+  const bankLines = model.bankText ? wrap(model.bankText, CW - 16, 'faMedium', 8.4) : [];
+  const bankH = bankLines.length ? 8 + bankLines.length * 12.6 : 0;
+  const paymentsH = model.payments.length ? 15 + 18 + model.payments.length * 17 : 0;
+  const saleH = spec.priced && !model.contracting ? 22 : 0;
+  const signH = 56;
+  if (y + saleH + paymentsH + bankH + termsH + signH > BOTTOM) {
     y = newPage();
   }
 
-  // ردیف «جمع کل»: جمع همهٔ ردیف‌ها (بدون جمع مبالغ واحد)
-  const totalsH = 21;
-  const mergedW = widths.slice(0, 5).reduce((a, b) => a + b, 0);
-  box(W - M - mergedW, y, mergedW, totalsH, SURFACE);
-  write('جمع کل', W - M - mergedW, y + 4.5, mergedW, { align: 'center', size: 9.5, font: 'faBold', color: NAVY });
-  const totalValues = [
-    model.totals.lineTotal,
-    model.totals.lineDiscount,
-    model.totals.afterDiscount,
-    model.totals.lineVat,
-    model.totals.lineGrandTotal,
-  ];
-  totalValues.forEach((value, k) => {
-    const i = k + 5;
-    box(colX[i], y, widths[i], totalsH, SURFACE);
-    write(k === 1 && !value ? '' : formatAmount(value), colX[i] + 2, y + 5, widths[i] - 4, {
-      align: 'center',
-      size: 8.8,
-      font: 'faBold',
-      color: NAVY,
-    });
-  });
-  y += totalsH;
-
-  if (model.adjustments.length) {
-    const labelW = CW - widths[9];
-    for (const adj of model.adjustments) {
-      box(M + widths[9], y, labelW, 18);
-      write(adj.amount < 0 ? `${adj.label} (کسر می‌شود)` : adj.label, M + widths[9] + 4, y + 3.5, labelW - 8, {
-        size: 8.5,
-        color: NAVY,
-      });
-      box(colX[9], y, widths[9], 18);
-      write(formatAmount(Math.abs(adj.amount)), colX[9] + 2, y + 4, widths[9] - 4, { align: 'center', size: 8.6, color: NAVY });
-      y += 18;
-    }
-    box(M + widths[9], y, labelW, 19, SURFACE);
-    write('مبلغ قابل پرداخت', M + widths[9] + 4, y + 4, labelW - 8, { size: 9, font: 'faBold', color: NAVY });
-    box(colX[9], y, widths[9], 19, SURFACE);
-    write(formatAmount(model.grandTotal), colX[9] + 2, y + 4.5, widths[9] - 4, {
-      align: 'center',
-      size: 8.8,
-      font: 'faBold',
-      color: NAVY,
-    });
-    y += 19;
-  }
-
   // شرایط و نحوه فروش (نقدی / غیر نقدی) + جمع کل به حروف
-  const saleH = 22;
-  box(M, y, CW, saleH);
-  let cursor = W - M - 6;
-  write('شرایط و نحوه فروش :', cursor - 104, y + 5, 104, { size: 9, font: 'faBold', color: NAVY });
-  cursor -= 112;
-  for (const option of [
-    { key: 'CASH', label: 'نقدی' },
-    { key: 'CREDIT', label: 'غیر نقدی' },
-  ]) {
-    const bx = cursor - 10;
-    doc.rect(bx, y + 6.5, 9, 9).lineWidth(0.8).strokeColor(NAVY).stroke();
-    if (model.saleType === option.key) {
-      doc
-        .moveTo(bx + 1.8, y + 11)
-        .lineTo(bx + 4, y + 13.8)
-        .lineTo(bx + 7.6, y + 8)
-        .lineWidth(1.4)
-        .strokeColor(NAVY)
-        .stroke();
+  if (saleH) {
+    box(M, y, CW, saleH);
+    let cursor = W - M - 6;
+    if (spec.saleTypeRow) {
+      write('شرایط و نحوه فروش :', cursor - 104, y + 5, 104, { size: 9, font: 'faBold', color: NAVY });
+      cursor -= 112;
+      for (const option of [
+        { key: 'CASH', label: 'نقدی' },
+        { key: 'CREDIT', label: 'غیر نقدی' },
+      ]) {
+        const bx = cursor - 10;
+        doc.rect(bx, y + 6.5, 9, 9).lineWidth(0.8).strokeColor(NAVY).stroke();
+        if (model.saleType === option.key) {
+          doc
+            .moveTo(bx + 1.8, y + 11)
+            .lineTo(bx + 4, y + 13.8)
+            .lineTo(bx + 7.6, y + 8)
+            .lineWidth(1.4)
+            .strokeColor(NAVY)
+            .stroke();
+        }
+        write(option.label, bx - 54, y + 5, 50, { size: 9, color: NAVY });
+        cursor = bx - 66;
+      }
     }
-    write(option.label, bx - 54, y + 5, 50, { size: 9, color: NAVY });
-    cursor = bx - 66;
+    write(`جمع کل به حروف : ${model.grandTotalInWords}`, M + 6, y + 5.5, cursor - M - 14, {
+      size: 8.4,
+      color: NAVY,
+    });
+    y += saleH;
   }
-  write(`جمع کل به حروف : ${model.grandTotalInWords}`, M + 6, y + 5.5, cursor - M - 14, {
-    size: 8.4,
-    color: NAVY,
-  });
-  y += saleH;
+
+  // واریزی‌ها
+  if (model.payments.length) {
+    y = sectionBar('واریزی‌ها', y + 4);
+    const pw = [0.08, 0.22, 0.3, 0.4].map((f) => CW * f);
+    const px: number[] = [];
+    {
+      let right = W - M;
+      for (const w of pw) {
+        px.push(right - w);
+        right -= w;
+      }
+    }
+    const prow = (cells: string[], fill?: string, h = 17) => {
+      cells.forEach((value, i) => {
+        box(px[i], y, pw[i], h, fill);
+        write(value, px[i] + 3, y + (h - 11) / 2, pw[i] - 6, { align: i === 3 ? 'right' : 'center', size: 8.4, color: NAVY, font: fill ? 'faBold' : 'fa' });
+      });
+      y += h;
+    };
+    prow(['ردیف', 'تاریخ', `مبلغ (${model.currencyLabel})`, 'توضیحات'], SURFACE, 18);
+    for (const p of model.payments) prow([String(p.index), p.date, formatAmount(p.amount), p.note]);
+  }
+
+  // شمارهٔ شبا (حساب انتخاب‌شده در سند)
+  if (bankLines.length) {
+    box(M, y, CW, bankH);
+    bankLines.forEach((line, li) => write(line, M + 8, y + 4 + li * 12.6, CW - 16, { size: 8.4, font: 'faMedium', color: NAVY }));
+    y += bankH;
+  }
 
   // توضیحات (متن شرایط)
-  if (termsLines.length && model.termsLines.length) {
+  if (termsLines.length) {
     box(M, y, CW, termsH);
     termsLines.forEach((line, li) =>
       write(line, M + 8, y + 4 + li * termsLineH, CW - 16, { size: termsSize, color: BODY }),
@@ -448,13 +573,23 @@ export async function renderQuotationPdf(
     y += termsH;
   }
 
-  // مهر و امضا
-  const signH = 50;
-  const half = CW / 2;
-  box(M + half, y, half, signH);
-  write('مهر و امضاء فروشنده', M + half, y + 6, half, { align: 'center', size: 9.5, font: 'faBold', color: NAVY });
-  box(M, y, half, signH);
-  write('مهر و امضاء خریدار', M, y + 6, half, { align: 'center', size: 9.5, font: 'faBold', color: NAVY });
+  // مهر و امضا (تعداد کادرها از نوع سند)؛ مهر شرکت در کادر فروشنده/پیمانکار
+  const signCount = spec.signatures.length;
+  const signW = CW / signCount;
+  const stamp = imageBuffer(model.stampDataUrl);
+  const stampIndex = spec.signatures.findIndex((label) => /فروشنده|پیمانکار/.test(label));
+  spec.signatures.forEach((label, i) => {
+    const x = W - M - signW * (i + 1);
+    box(x, y, signW, signH);
+    write(label, x, y + 6, signW, { align: 'center', size: 9.5, font: 'faBold', color: NAVY });
+    if (stamp && i === stampIndex) {
+      try {
+        doc.image(stamp, x + signW / 2 - 45, y + 20, { fit: [90, signH - 24], align: 'center', valign: 'center' });
+      } catch {
+        /* تصویر نامعتبر نادیده گرفته می‌شود */
+      }
+    }
+  });
 
   // شمارهٔ صفحه (فقط برای اسناد چندصفحه‌ای)
   const range = doc.bufferedPageRange();

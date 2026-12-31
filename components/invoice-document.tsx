@@ -1,5 +1,12 @@
 import { formatAmount, formatQty } from '@/lib/invoice-format';
-import { officialColumns, type OfficialDocument, type OfficialParty } from '@/lib/official-document';
+import {
+  cellDisplay,
+  totalDisplay,
+  type OfficialDocument,
+  type OfficialParty,
+} from '@/lib/official-document';
+import { COLUMN_WEIGHT, type ColumnKey } from '@/lib/doc-types';
+import { ContractingTable } from '@/components/contracting-table';
 
 interface Props {
   doc: OfficialDocument;
@@ -8,6 +15,9 @@ interface Props {
   /** برچسب نسخهٔ قبلی (برای نمایش فقط‌خواندنی) */
   revisionLabel?: string;
 }
+
+const FMT = { amount: formatAmount, qty: formatQty };
+const LTR_COLUMNS: ColumnKey[] = ['productCode', 'shipDate'];
 
 function PartyBlock({ title, party }: { title: string; party: OfficialParty }) {
   const cell = (label: string, value: string, width: string) => (
@@ -63,22 +73,115 @@ function PartyBlock({ title, party }: { title: string; party: OfficialParty }) {
   );
 }
 
+/** سربرگ ساده (پیش فاکتور ساده، خدمات، صورت حساب، صورت وضعیت): نشانی شرکت و خریدار کوتاه */
+function SimpleParty({ doc }: { doc: OfficialDocument }) {
+  const { spec } = doc;
+  return (
+    <table className="od-table od-party">
+      <tbody>
+        <tr>
+          <td colSpan={3}>
+            <span className="od-value">{doc.seller.address}</span>
+          </td>
+          <td>
+            <span className="od-label">تلفن :</span>{' '}
+            <span className="od-value" dir="ltr">
+              {doc.seller.phone}
+            </span>
+          </td>
+        </tr>
+        {doc.sellerSubtitle ? (
+          <tr>
+            <td colSpan={4} className="od-center">
+              {doc.sellerSubtitle}
+            </td>
+          </tr>
+        ) : null}
+        <tr>
+          <th colSpan={4} className="od-bar">
+            {spec.partyTitle}
+          </th>
+        </tr>
+        <tr>
+          <td colSpan={3} style={{ width: '70%' }}>
+            <span className="od-label">{spec.partyNameLabel} :</span> <span className="od-value">{doc.buyer.name}</span>
+          </td>
+          <td style={{ width: '30%' }}>
+            <span className="od-label">تلفن :</span>{' '}
+            <span className="od-value" dir="ltr">
+              {doc.buyer.phone}
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <td colSpan={4}>
+            <span className="od-label">{spec.addressLabel} :</span> <span className="od-value">{doc.buyer.address}</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+function FormParty({ doc }: { doc: OfficialDocument }) {
+  if (!doc.buyer.name && !doc.buyer.address) return null;
+  return (
+    <table className="od-table od-party">
+      <tbody>
+        <tr>
+          <td style={{ width: '60%' }}>
+            <span className="od-label">{doc.spec.partyNameLabel} :</span> <span className="od-value">{doc.buyer.name}</span>
+          </td>
+          <td>
+            <span className="od-label">{doc.spec.addressLabel} :</span> <span className="od-value">{doc.buyer.address}</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** عرض ستون‌ها به درصد از وزن‌های نسبی */
+function columnWidths(keys: ColumnKey[]): Record<string, string> {
+  const total = keys.reduce((acc, key) => acc + COLUMN_WEIGHT[key], 0) || 1;
+  return Object.fromEntries(keys.map((key) => [key, `${((COLUMN_WEIGHT[key] / total) * 100).toFixed(2)}%`]));
+}
+
 /**
- * نمای چاپی HTML سند رسمی؛ همان چیدمان PDF و برگهٔ «پیش فاکتور رسمی» (افقی).
+ * نمای چاپی HTML همهٔ انواع سند؛ همان چیدمان PDF و برگه‌های قالب اکسل.
  */
 export function InvoiceDocument({ doc, missingSellerInfo, revisionLabel }: Props) {
-  const columns = officialColumns(doc.currencyLabel);
+  const { spec } = doc;
+  const columns = doc.columns;
+  const keys = columns.map((c) => c.key);
+  const widths = columnWidths(keys);
+  const showLineTotals = spec.priced && !spec.payments && spec.vatMode !== 'document';
+  const totalsCells = keys.map((key) => totalDisplay(doc, key, formatAmount));
+  const leading = totalsCells.findIndex((v) => v !== null);
+  const sellerStampIndex = spec.signatures.findIndex((label) => /فروشنده|پیمانکار/.test(label));
+
   return (
     <div className="space-y-3">
-      {missingSellerInfo && (
+      {missingSellerInfo && spec.header === 'official' && (
         <div className="no-print alert alert-warning">
           اطلاعات رسمی فروشنده (کد اقتصادی، شماره ثبت/ملی، نشانی یا تلفن) هنوز کامل نشده است. بخش
           «تنظیمات شرکت» را تکمیل کنید.
         </div>
       )}
+      {spec.bankDefault && !doc.bank && (
+        <div className="no-print alert alert-warning">
+          برای این نوع سند شمارهٔ شبا چاپ می‌شود اما هنوز حساب بانکی پیش‌فرضی در «تنظیمات ← حساب‌های بانکی»
+          ثبت نشده است.
+        </div>
+      )}
       {revisionLabel && <div className="no-print alert alert-warning">{revisionLabel}</div>}
 
-      <div className="print-area official-doc card overflow-x-auto p-4 sm:p-6">
+      <div
+        className={`print-area official-doc card overflow-x-auto p-4 sm:p-6 ${
+          spec.orientation === 'portrait' ? 'od-portrait' : 'od-landscape'
+        }`}
+        data-doc-type={doc.docType}
+      >
         <div className="od-header">
           <div className="od-meta">
             <div>
@@ -100,106 +203,143 @@ export function InvoiceDocument({ doc, missingSellerInfo, revisionLabel }: Props
           </div>
         </div>
 
-        <PartyBlock title="مشخصات فروشنده" party={doc.seller} />
-        <PartyBlock title="مشخصات خریدار" party={doc.buyer} />
+        {spec.header === 'official' && (
+          <>
+            <PartyBlock title="مشخصات فروشنده" party={doc.seller} />
+            <PartyBlock title={spec.partyTitle} party={doc.buyer} />
+          </>
+        )}
+        {spec.header === 'simple' && <SimpleParty doc={doc} />}
+        {spec.header === 'form' && <FormParty doc={doc} />}
 
-        <table className="od-table od-items">
-          <thead>
-            <tr>
-              <th colSpan={columns.length} className="od-bar">
-                مشخصات کالا یا خدمات مورد معامله
-              </th>
-            </tr>
-            <tr>
-              {columns.map((col) => (
-                <th key={col.key} className={`od-col-${col.key}`}>
-                  {col.label}
+        {doc.contracting ? (
+          <ContractingTable data={doc.contracting} />
+        ) : (
+          <table className="od-table od-items">
+            <thead>
+              <tr>
+                <th colSpan={columns.length} className="od-bar">
+                  مشخصات کالا یا خدمات مورد معامله
                 </th>
+              </tr>
+              <tr>
+                {columns.map((col) => (
+                  <th key={col.key} className={`od-col-${col.key}`} style={{ width: widths[col.key] }}>
+                    {col.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {doc.rows.map((row) => (
+                <tr key={row.index} data-kind={row.kind}>
+                  {keys.map((key) => (
+                    <td
+                      key={key}
+                      className={key === 'description' || key === 'remark' ? 'od-desc' : 'od-num'}
+                      dir={LTR_COLUMNS.includes(key) || (key !== 'description' && key !== 'remark' && key !== 'unit') ? 'ltr' : undefined}
+                    >
+                      {cellDisplay(row, key, FMT)}
+                    </td>
+                  ))}
+                </tr>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {doc.rows.map((row) => (
-              <tr key={row.index}>
-                <td className="od-num">{row.index}</td>
-                <td className="od-desc">{row.description}</td>
-                <td className="od-num" dir="ltr">
-                  {formatQty(row.quantity)}
-                </td>
-                <td className="od-center">{row.unit}</td>
-                <td className="od-num" dir="ltr">
-                  {formatAmount(row.unitPrice)}
-                </td>
-                <td className="od-num" dir="ltr">
-                  {formatAmount(row.lineTotal)}
-                </td>
-                <td className="od-num" dir="ltr">
-                  {row.lineDiscount ? formatAmount(row.lineDiscount) : ''}
-                </td>
-                <td className="od-num" dir="ltr">
-                  {formatAmount(row.afterDiscount)}
-                </td>
-                <td className="od-num" dir="ltr">
-                  {formatAmount(row.lineVat)}
-                </td>
-                <td className="od-num" dir="ltr">
-                  {formatAmount(row.lineGrandTotal)}
-                </td>
+            </tbody>
+            <tfoot>
+              {showLineTotals && leading > 0 && (
+                <tr className="od-total">
+                  <td colSpan={leading} className="od-center">
+                    جمع کل
+                  </td>
+                  {totalsCells.slice(leading).map((value, i) => (
+                    <td key={keys[leading + i]} className="od-num" dir="ltr">
+                      {value ?? ''}
+                    </td>
+                  ))}
+                </tr>
+              )}
+              {doc.summary.map((line) => (
+                <tr key={line.key} className={line.strong ? 'od-total' : undefined}>
+                  <td colSpan={columns.length - 1}>{line.label}</td>
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(line.amount)}
+                  </td>
+                </tr>
+              ))}
+              {doc.adjustments.map((adj) => (
+                <tr key={adj.label}>
+                  <td colSpan={columns.length - 1}>
+                    {adj.label}
+                    {adj.amount < 0 ? ' (کسر می‌شود)' : ''}
+                  </td>
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(Math.abs(adj.amount))}
+                  </td>
+                </tr>
+              ))}
+              {doc.adjustments.length > 0 && (
+                <tr className="od-total">
+                  <td colSpan={columns.length - 1}>مبلغ قابل پرداخت</td>
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(doc.grandTotal)}
+                  </td>
+                </tr>
+              )}
+              {spec.priced && (
+                <tr>
+                  <td colSpan={columns.length}>
+                    <div className="od-sale">
+                      {spec.saleTypeRow && (
+                        <>
+                          <strong>شرایط و نحوه فروش :</strong>
+                          <span className="od-check">{doc.saleType === 'CASH' ? '☑' : '☐'} نقدی</span>
+                          <span className="od-check">{doc.saleType === 'CREDIT' ? '☑' : '☐'} غیر نقدی</span>
+                        </>
+                      )}
+                      <span className="od-words">
+                        جمع کل به حروف : {doc.grandTotalInWords}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tfoot>
+          </table>
+        )}
+
+        {doc.payments.length > 0 && (
+          <table className="od-table od-payments">
+            <thead>
+              <tr>
+                <th colSpan={4} className="od-bar">
+                  واریزی‌ها
+                </th>
               </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="od-total">
-              <td colSpan={5} className="od-center">
-                جمع کل
-              </td>
-              <td className="od-num" dir="ltr">
-                {formatAmount(doc.totals.lineTotal)}
-              </td>
-              <td className="od-num" dir="ltr">
-                {doc.totals.lineDiscount ? formatAmount(doc.totals.lineDiscount) : ''}
-              </td>
-              <td className="od-num" dir="ltr">
-                {formatAmount(doc.totals.afterDiscount)}
-              </td>
-              <td className="od-num" dir="ltr">
-                {formatAmount(doc.totals.lineVat)}
-              </td>
-              <td className="od-num" dir="ltr">
-                {formatAmount(doc.totals.lineGrandTotal)}
-              </td>
-            </tr>
-            {doc.adjustments.map((adj) => (
-              <tr key={adj.label}>
-                <td colSpan={9}>
-                  {adj.label}
-                  {adj.amount < 0 ? ' (کسر می‌شود)' : ''}
-                </td>
-                <td className="od-num" dir="ltr">
-                  {formatAmount(Math.abs(adj.amount))}
-                </td>
+              <tr>
+                <th style={{ width: '8%' }}>ردیف</th>
+                <th style={{ width: '22%' }}>تاریخ</th>
+                <th style={{ width: '30%' }}>مبلغ ({doc.currencyLabel})</th>
+                <th>توضیحات</th>
               </tr>
-            ))}
-            {doc.adjustments.length > 0 && (
-              <tr className="od-total">
-                <td colSpan={9}>مبلغ قابل پرداخت</td>
-                <td className="od-num" dir="ltr">
-                  {formatAmount(doc.grandTotal)}
-                </td>
-              </tr>
-            )}
-            <tr>
-              <td colSpan={10}>
-                <div className="od-sale">
-                  <strong>شرایط و نحوه فروش :</strong>
-                  <span className="od-check">{doc.saleType === 'CASH' ? '☑' : '☐'} نقدی</span>
-                  <span className="od-check">{doc.saleType === 'CREDIT' ? '☑' : '☐'} غیر نقدی</span>
-                  <span className="od-words">جمع کل به حروف : {doc.grandTotalInWords}</span>
-                </div>
-              </td>
-            </tr>
-          </tfoot>
-        </table>
+            </thead>
+            <tbody>
+              {doc.payments.map((p) => (
+                <tr key={p.index}>
+                  <td className="od-num">{p.index}</td>
+                  <td className="od-num" dir="ltr">
+                    {p.date}
+                  </td>
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(p.amount)}
+                  </td>
+                  <td>{p.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {doc.bankText && <div className="od-terms od-bank">{doc.bankText}</div>}
 
         {doc.termsLines.length > 0 && (
           <div className="od-terms">
@@ -207,9 +347,16 @@ export function InvoiceDocument({ doc, missingSellerInfo, revisionLabel }: Props
           </div>
         )}
 
-        <div className="od-sign">
-          <div>مهر و امضاء فروشنده</div>
-          <div>مهر و امضاء خریدار</div>
+        <div className="od-sign" style={{ gridTemplateColumns: `repeat(${spec.signatures.length}, 1fr)` }}>
+          {spec.signatures.map((label, i) => (
+            <div key={label}>
+              <div>{label}</div>
+              {i === sellerStampIndex && doc.stampDataUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="od-stamp" src={doc.stampDataUrl} alt="مهر شرکت" />
+              ) : null}
+            </div>
+          ))}
         </div>
       </div>
     </div>

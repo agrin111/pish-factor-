@@ -970,6 +970,34 @@ details.disclosure[open] > summary .chev {
   border-inline-start: 1px solid var(--color-ink-900);
 }
 
+.official-doc.od-portrait {
+  min-width: 720px;
+  max-width: 900px;
+  margin-inline: auto;
+}
+
+.official-doc .od-sign > div {
+  position: relative;
+}
+
+.official-doc .od-stamp {
+  display: block;
+  margin: 4px auto 0;
+  max-height: 70px;
+  max-width: 120px;
+  object-fit: contain;
+}
+
+.official-doc .od-bank {
+  font-weight: 600;
+}
+
+.official-doc .od-items tbody tr[data-kind='FREIGHT'] td,
+.official-doc .od-items tbody tr[data-kind='WEIGHBRIDGE'] td,
+.official-doc .od-items tbody tr[data-kind='LOADING'] td {
+  background: var(--color-surface);
+}
+
 /* -------------------------------------------------------------------- print */
 /* ------------------------------------------------------------------ quick search */
 .quick-search {
@@ -1483,6 +1511,17 @@ details.disclosure[open] > summary .chev {
 
   html[data-paper-size='A5'] .official-doc {
     font-size: 7pt !important;
+  }
+
+  /* برگه‌های عمودی قالب (پیش فاکتور ساده، خدمات، صورت حساب، صورت وضعیت، فرم تحویل) */
+  @page portrait-sheet {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  .print-area.official-doc.od-portrait {
+    page: portrait-sheet;
+    max-width: none !important;
   }
 }
 
