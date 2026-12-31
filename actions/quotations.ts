@@ -5,6 +5,7 @@ import {
   Prisma,
   type Quotation,
   type QuotationItem,
+  type QuotationPayment,
   type QuotationStatus,
   type UnitType,
 } from '@prisma/client';
@@ -13,10 +14,13 @@ import { getClientIp, requireUser } from '@/lib/auth';
 import { logAudit } from '@/lib/audit';
 import { quotationSchema, statusChangeSchema } from '@/lib/validation';
 import { fail, success, zodToState, type ActionState } from '@/lib/forms';
-import { computeTotals, dec, roundQty } from '@/lib/money';
+import { dec, roundQty } from '@/lib/money';
+import { calcDocument, computeContracting } from '@/lib/doc-calc';
+import { docSpec, type DocTypeKey } from '@/lib/doc-types';
+import { resolveDocumentBank } from '@/lib/bank-accounts';
 import { addDays, parseJalaliInput } from '@/lib/jalali';
 import { getCompanySettings } from '@/lib/settings';
-import { nextQuotationNumber } from '@/lib/numbering';
+import { nextDocumentNumber } from '@/lib/numbering';
 import { DOC_TYPE_LABEL, STATUS_LABEL } from '@/lib/labels';
 import { rememberCustomer, rememberProducts } from '@/lib/memory';
 import { buildQuotationSnapshot } from '@/lib/revisions';
@@ -33,7 +37,7 @@ const LOCKED_STATUSES: QuotationStatus[] = ['APPROVED', 'CANCELLED'];
 /** ساخت یک نسخهٔ قبلی (تصویر کامل سند پیش از تغییر) در جدول QuotationRevision */
 async function createRevision(
   tx: Prisma.TransactionClient,
-  existing: Quotation & { items: QuotationItem[] },
+  existing: Quotation & { items: QuotationItem[]; payments?: QuotationPayment[] },
   savedBy: string,
 ): Promise<number> {
   const last = await tx.quotationRevision.findFirst({
@@ -79,27 +83,36 @@ export async function saveQuotationAction(
   const company = await getCompanySettings();
   const buyer = data.buyer;
 
+  const spec = docSpec(data.docType);
+  const includeVat = spec.vatMode === 'none' ? false : data.includeVat;
+
   // محاسبه مجدد همه مبالغ در سمت سرور — مقادیر ارسالی کلاینت معتبر نیستند
-  const totals = computeTotals({
+  const calc = calcDocument({
     items: data.items.map((item) => ({
       quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      lineDiscount: item.lineDiscount,
+      unitPrice: spec.priced ? item.unitPrice : 0,
+      lineDiscount: spec.hasDiscount ? item.lineDiscount : 0,
     })),
-    includeVat: data.includeVat,
-    vatRate: data.vatRate,
+    vat: { mode: spec.vatMode, include: includeVat, rate: data.vatRate },
     transportCost: data.transportCost,
     discountAmount: data.discountAmount,
+    payments: spec.payments ? data.payments : [],
   });
+
+  // صورت وضعیت پیمانکاری: مبلغ نهایی = خدمات وزنی + رنگ
+  const contracting = spec.contracting && data.contracting ? data.contracting : null;
+  const contractingResult = contracting ? computeContracting(contracting) : null;
+  const grandTotalNumber = contractingResult ? contractingResult.finalAmount : calc.grandTotal;
+  const paidNumber = spec.payments ? calc.paidAmount : 0;
 
   const validUntil = addDays(issueDate, data.validDays);
 
   let totalWeight = new Prisma.Decimal(0);
   const items = data.items.map((item, index) => {
     const quantity = roundQty(dec(item.quantity));
-    const unitPrice = dec(item.unitPrice);
-    const line = totals.lines[index];
-    const weight = roundQty(itemWeightKg(quantity, item.unit, item.weightKg));
+    const unitPrice = dec(spec.priced ? item.unitPrice : 0);
+    const line = calc.lines[index];
+    const weight = item.lineKind === 'GOODS' ? roundQty(itemWeightKg(quantity, item.unit, item.weightKg)) : new Prisma.Decimal(0);
     totalWeight = totalWeight.add(weight);
     return {
       rowIndex: index + 1,
@@ -111,30 +124,57 @@ export async function saveQuotationAction(
       unit: item.unit,
       quantity,
       unitPrice,
-      lineTotal: line.lineTotal,
-      lineDiscount: line.lineDiscount,
-      lineVat: line.lineVat,
-      lineGrandTotal: line.lineGrandTotal,
+      lineTotal: dec(line.lineTotal),
+      lineDiscount: dec(line.lineDiscount),
+      lineVat: dec(line.lineVat),
+      lineGrandTotal: dec(line.lineGrandTotal),
       branchCount: item.branchCount ? dec(item.branchCount) : null,
       lengthMeters: item.lengthMeters ? dec(item.lengthMeters) : null,
       weightKg: weight,
+      lineKind: spec.sideRows ? item.lineKind : 'GOODS',
+      productCode: spec.columns.includes('productCode') ? (item.productCode ?? null) : null,
+      shipDate: spec.columns.includes('shipDate') ? (item.shipDate ?? null) : null,
+      remark: spec.columns.includes('remark') ? (item.remark ?? null) : null,
     };
   });
 
-  const docLabel = DOC_TYPE_LABEL[data.docType];
+  const payments = (spec.payments ? data.payments : []).map((payment, index) => ({
+    rowIndex: index + 1,
+    paidAt: payment.paidAt ?? null,
+    amount: dec(payment.amount).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP),
+    note: payment.note ?? null,
+  }));
+
+  const totals = {
+    vatRate: dec(data.vatRate).toDecimalPlaces(2),
+    itemsSubtotal: dec(contractingResult ? contractingResult.finalAmount : calc.itemsSubtotal),
+    itemsDiscount: dec(calc.itemsDiscount),
+    transportCost: dec(calc.transportCost),
+    discountAmount: dec(calc.discountAmount),
+    vatAmount: dec(contractingResult ? 0 : calc.vatAmount),
+    grandTotal: dec(grandTotalNumber),
+    itemCount: data.items.length,
+  };
+
+  const docLabel = DOC_TYPE_LABEL[data.docType as DocTypeKey];
 
   try {
     const result = await prisma.$transaction(
       async (tx) => {
         // مشتری مستقیم از فرم: ساخت یا به‌روزرسانی خودکار بر اساس نام
         const customer = await rememberCustomer(tx, buyer, user.id);
+        // شبا: فاکتور فروش رسمی همیشه (پیش‌فرض یا حساب انتخابی)؛ صورتحساب‌ها فقط اگر حسابی انتخاب شود
+        const bank =
+          spec.showsBank && (spec.bankDefault || data.bankAccountId)
+            ? await resolveDocumentBank(tx, data.bankAccountId)
+            : null;
 
         const header = {
           issueDate,
           validUntil,
           validDays: data.validDays,
           status: data.status,
-          docType: data.docType,
+          docType: data.docType as DocTypeKey,
           saleType: data.saleType,
           customerId: customer.id,
           customerName: buyer.name.trim(),
@@ -149,7 +189,7 @@ export async function saveQuotationAction(
           customerPostalCode: buyer.postalCode ?? null,
           customerAddress: buyer.address ?? null,
           currency: data.currency,
-          includeVat: data.includeVat,
+          includeVat,
           vatRate: totals.vatRate,
           itemsSubtotal: totals.itemsSubtotal,
           itemsDiscount: totals.itemsDiscount,
@@ -163,6 +203,11 @@ export async function saveQuotationAction(
           deliveryTerms: data.deliveryTerms ?? null,
           notes: data.notes ?? null,
           letterheadType: data.letterheadType,
+          bankAccountId: bank?.id ?? null,
+          bankSnapshot: bank ? (bank.snapshot as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+          paidAmount: dec(paidNumber),
+          remainingAmount: dec(grandTotalNumber - paidNumber),
+          contracting: contracting ? (contracting as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
         };
 
         let outcome: { id: string; number: string; created: boolean; revisionNo?: number };
@@ -170,7 +215,7 @@ export async function saveQuotationAction(
         if (data.id) {
           const existing = await tx.quotation.findUnique({
             where: { id: data.id },
-            include: { items: { orderBy: { rowIndex: 'asc' } } },
+            include: { items: { orderBy: { rowIndex: 'asc' } }, payments: { orderBy: { rowIndex: 'asc' } } },
           });
           if (!existing) throw new Error('NOT_FOUND');
 
@@ -184,11 +229,13 @@ export async function saveQuotationAction(
           const revisionNo = await createRevision(tx, existing, user.fullName);
 
           await tx.quotationItem.deleteMany({ where: { quotationId: existing.id } });
+          await tx.quotationPayment.deleteMany({ where: { quotationId: existing.id } });
           await tx.quotation.update({
             where: { id: existing.id },
             data: {
               ...header,
               items: { create: items },
+              payments: { create: payments },
             },
           });
 
@@ -206,13 +253,14 @@ export async function saveQuotationAction(
 
           outcome = { id: existing.id, number: existing.number, created: false, revisionNo };
         } else {
-          const number = await nextQuotationNumber(tx, company.numberPrefix, company.numberStart);
+          const number = await nextDocumentNumber(tx, company, data.docType);
           const created = await tx.quotation.create({
             data: {
               ...header,
               number,
               createdById: user.id,
               items: { create: items },
+              payments: { create: payments },
               statusHistory: {
                 create: {
                   fromStatus: null,
@@ -227,7 +275,7 @@ export async function saveQuotationAction(
         }
 
         // حافظهٔ کالا: شرح، آخرین واحد و آخرین قیمت هر ردیف
-        await rememberProducts(tx, items);
+        await rememberProducts(tx, items.filter((item) => item.lineKind === 'GOODS'));
         return outcome;
       },
       { timeout: 30_000, maxWait: 10_000 },
@@ -281,13 +329,23 @@ export async function convertToInvoiceAction(
       async (tx) => {
         const existing = await tx.quotation.findUnique({
           where: { id },
-          include: { items: { orderBy: { rowIndex: 'asc' } } },
+          include: { items: { orderBy: { rowIndex: 'asc' } }, payments: { orderBy: { rowIndex: 'asc' } } },
         });
         if (!existing) throw new Error('NOT_FOUND');
         if (user.role !== 'ADMIN' && existing.createdById !== user.id) throw new Error('FORBIDDEN');
         if (existing.docType === 'INVOICE') throw new Error('ALREADY');
+        if (existing.docType !== 'PROFORMA') throw new Error('NOT_PROFORMA');
         await createRevision(tx, existing, user.fullName);
-        await tx.quotation.update({ where: { id }, data: { docType: 'INVOICE' } });
+        // فاکتور فروش رسمی شبای حساب پیش‌فرض را چاپ می‌کند
+        const bank = await resolveDocumentBank(tx, existing.bankAccountId);
+        await tx.quotation.update({
+          where: { id },
+          data: {
+            docType: 'INVOICE',
+            bankAccountId: bank?.id ?? null,
+            bankSnapshot: bank ? (bank.snapshot as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+          },
+        });
         return existing;
       },
       { timeout: 30_000, maxWait: 10_000 },
@@ -311,6 +369,7 @@ export async function convertToInvoiceAction(
     if (message === 'NOT_FOUND') return fail('سند یافت نشد.');
     if (message === 'FORBIDDEN') return fail('شما مجاز به تغییر این سند نیستید.');
     if (message === 'ALREADY') return fail('این سند از قبل فاکتور فروش است.');
+    if (message === 'NOT_PROFORMA') return fail('فقط پیش فاکتور رسمی به فاکتور فروش رسمی تبدیل می‌شود.');
     if (isDatabaseUnavailableError(error)) return fail(DATABASE_UNAVAILABLE_MESSAGE);
     console.error('convertToInvoice failed', error);
     return fail('تبدیل به فاکتور فروش با خطا مواجه شد.');
@@ -425,7 +484,7 @@ export async function duplicateQuotationAction(
   try {
     const source = await prisma.quotation.findUnique({
       where: { id },
-      include: { items: { orderBy: { rowIndex: 'asc' } } },
+      include: { items: { orderBy: { rowIndex: 'asc' } }, payments: { orderBy: { rowIndex: 'asc' } } },
     });
     if (!source) return fail('پیش‌فاکتور یافت نشد.');
     if (user.role !== 'ADMIN' && source.createdById !== user.id) {
@@ -436,7 +495,9 @@ export async function duplicateQuotationAction(
     const today = new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()));
 
     const created = await prisma.$transaction(async (tx) => {
-      const number = await nextQuotationNumber(tx, company.numberPrefix, company.numberStart);
+      // کپی همان نوع سند (فاکتور فروش رسمی به پیش فاکتور رسمی برمی‌گردد)؛ واریزی‌ها کپی نمی‌شوند.
+      const copyType = source.docType === 'INVOICE' ? 'PROFORMA' : source.docType;
+      const number = await nextDocumentNumber(tx, company, copyType);
       return tx.quotation.create({
         data: {
           number,
@@ -444,7 +505,7 @@ export async function duplicateQuotationAction(
           validUntil: addDays(today, company.defaultValidDays),
           validDays: company.defaultValidDays,
           status: 'DRAFT',
-          docType: 'PROFORMA',
+          docType: copyType,
           saleType: source.saleType,
           customerId: source.customerId,
           customerName: source.customerName,
@@ -473,6 +534,11 @@ export async function duplicateQuotationAction(
           deliveryTerms: source.deliveryTerms,
           notes: source.notes,
           letterheadType: source.letterheadType,
+          bankAccountId: source.bankAccountId,
+          bankSnapshot: source.bankSnapshot ?? Prisma.DbNull,
+          contracting: source.contracting ?? Prisma.DbNull,
+          paidAmount: 0,
+          remainingAmount: source.grandTotal,
           createdById: user.id,
           items: {
             create: source.items.map((item) => ({
@@ -492,6 +558,10 @@ export async function duplicateQuotationAction(
               branchCount: item.branchCount,
               lengthMeters: item.lengthMeters,
               weightKg: item.weightKg,
+              lineKind: item.lineKind,
+              productCode: item.productCode,
+              shipDate: item.shipDate,
+              remark: item.remark,
             })),
           },
           statusHistory: {

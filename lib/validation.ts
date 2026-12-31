@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { isValidJalali } from '@/lib/jalali';
 import { normalizeNumberString, toEnglishDigits } from '@/lib/format';
+import { DOC_TYPE_KEYS, docSpec } from '@/lib/doc-types';
+import { IBAN_ERROR_MESSAGE, validateIban } from '@/lib/iban';
 
 const emptyToUndefined = (value: unknown) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
@@ -108,6 +110,64 @@ export const quotationItemSchema = z.object({
     faNumber(z.coerce.number().gt(0).max(1e5)).optional(),
   ),
   weightKg: faNumber(z.coerce.number().min(0).max(1e9)).default(0),
+  lineKind: z.enum(['GOODS', 'FREIGHT', 'WEIGHBRIDGE', 'LOADING']).default('GOODS'),
+  productCode: optionalText(60),
+  shipDate: optionalText(20),
+  remark: optionalText(400),
+});
+
+export const paymentSchema = z.object({
+  paidAt: optionalText(20),
+  amount: faNumber(z.coerce.number().gt(0, 'مبلغ واریزی باید بزرگ‌تر از صفر باشد.').max(1e15)),
+  note: optionalText(200),
+});
+
+const optionalNum = (max: number) =>
+  z.preprocess(
+    (value) => (value === '' || value === null || value === undefined ? undefined : value),
+    faNumber(z.coerce.number().min(0).max(max)).optional(),
+  );
+
+export const contractingRowSchema = z.object({
+  description: requiredText('شرح ردیف صورت وضعیت', 300),
+  material: optionalText(80),
+  double: z.coerce.boolean().default(false),
+  height: optionalNum(1e5),
+  count: optionalNum(1e7),
+  weightPerMeter: optionalNum(1e5),
+  branchLength: optionalNum(1e3),
+  lengthOverride: optionalNum(1e8),
+  weightOverride: optionalNum(1e9),
+});
+
+export const contractingSchema = z.object({
+  sections: z
+    .array(
+      z.object({
+        title: optionalText(400).transform((v) => v ?? ''),
+        rows: z.array(contractingRowSchema).max(200),
+      }),
+    )
+    .min(1, 'حداقل یک بخش لازم است.')
+    .max(30),
+  servicePricePerKg: faNumber(z.coerce.number().min(0).max(1e12)).default(0),
+  paintPricePerMeter: faNumber(z.coerce.number().min(0).max(1e12)).default(0),
+});
+
+export const bankAccountSchema = z.object({
+  id: z.preprocess(emptyToUndefined, z.string().max(60).optional()),
+  bankName: optionalText(80),
+  holderName: requiredText('نام صاحب حساب', 160),
+  iban: z.string().superRefine((value, ctx) => {
+    const result = validateIban(value);
+    if (!result.ok) ctx.addIssue({ code: z.ZodIssueCode.custom, message: IBAN_ERROR_MESSAGE[result.error] });
+  }),
+  cardNumber: z.preprocess(
+    (value) => (typeof value === 'string' ? normalizeNumberString(value).replace(/[\s-]/g, '') : value),
+    z.union([z.literal(''), z.string().regex(/^\d{16}$/, 'شمارهٔ کارت باید ۱۶ رقم باشد.')]).optional(),
+  ),
+  accountNumber: optionalText(40),
+  isDefault: z.coerce.boolean().default(false),
 });
 
 /** مشخصات خریدار که مستقیم در فرم سند تایپ می‌شود (بدون نیاز به صفحهٔ مشتریان) */
@@ -128,7 +188,7 @@ export const buyerSchema = z.object({
 export const quotationSchema = z.object({
   id: z.string().optional(),
   buyer: buyerSchema,
-  docType: z.enum(['PROFORMA', 'INVOICE']).default('PROFORMA'),
+  docType: z.enum(DOC_TYPE_KEYS as [string, ...string[]]).default('PROFORMA'),
   saleType: z.enum(['CASH', 'CREDIT']).default('CASH'),
   issueDate: z.string().min(1, 'تاریخ صدور الزامی است.'),
   validDays: faNumber(
@@ -144,7 +204,16 @@ export const quotationSchema = z.object({
   deliveryTerms: optionalText(600),
   notes: optionalText(2000),
   letterheadType: z.enum(['MAIN', 'MISC']).default('MAIN'),
-  items: z.array(quotationItemSchema).min(1, 'حداقل یک ردیف کالا لازم است.').max(200),
+  items: z.array(quotationItemSchema).max(300),
+  payments: z.array(paymentSchema).max(200).default([]),
+  bankAccountId: z.preprocess(emptyToUndefined, z.string().max(60).optional()),
+  contracting: contractingSchema.optional(),
+}).refine((data) => docSpec(data.docType).contracting || data.items.length > 0, {
+  message: 'حداقل یک ردیف کالا لازم است.',
+  path: ['items'],
+}).refine((data) => !docSpec(data.docType).contracting || Boolean(data.contracting), {
+  message: 'جدول صورت وضعیت را تکمیل کنید.',
+  path: ['contracting'],
 }).refine(
   (data) => {
     const [jy, jm, jd] = toEnglishDigits(data.issueDate)
@@ -186,6 +255,7 @@ export const companySettingsSchema = z.object({
     faNumber(z.coerce.number().int().min(1, 'شمارهٔ بعدی معتبر نیست.').max(99_999_999)).optional(),
   ),
   logoDataUrl: z.preprocess(emptyToUndefined, z.string().max(4_000_000).optional()),
+  stampDataUrl: z.preprocess(emptyToUndefined, z.string().max(4_000_000).optional()),
   miscCompanyName: optionalText(160),
   miscSubtitle: optionalText(160),
   miscPhone: optionalText(60),

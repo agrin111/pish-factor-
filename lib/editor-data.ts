@@ -1,5 +1,7 @@
 import { prisma } from '@/lib/db';
 import type { EditorCustomer, EditorProductMemory } from '@/components/invoice-editor';
+import type { EditorBankAccount } from '@/components/editor/doc-extras';
+import { listBankAccounts } from '@/lib/bank-accounts';
 import type { CompanySettings } from '@prisma/client';
 
 const MEMORY_LIMIT = 3000;
@@ -8,8 +10,9 @@ const MEMORY_LIMIT = 3000;
 export async function loadEditorLists(): Promise<{
   customers: EditorCustomer[];
   productMemory: EditorProductMemory[];
+  bankAccounts: EditorBankAccount[];
 }> {
-  const [customers, memory] = await Promise.all([
+  const [customers, memory, accounts] = await Promise.all([
     prisma.customer.findMany({
       orderBy: { updatedAt: 'desc' },
       select: {
@@ -30,10 +33,18 @@ export async function loadEditorLists(): Promise<{
       orderBy: [{ useCount: 'desc' }, { lastUsedAt: 'desc' }],
       take: MEMORY_LIMIT,
     }),
+    listBankAccounts(),
   ]);
 
   return {
     customers,
+    bankAccounts: accounts.map((a) => ({
+      id: a.id,
+      bankName: a.bankName,
+      holderName: a.holderName,
+      iban: a.iban,
+      isDefault: a.isDefault,
+    })),
     productMemory: memory.map((row) => ({
       id: row.id,
       name: row.name,

@@ -2,7 +2,10 @@ import { DatabaseBackup, ShieldAlert } from 'lucide-react';
 import { requireAdmin } from '@/lib/auth';
 import { getCompanySettings } from '@/lib/settings';
 import { SettingsForm } from '@/components/settings-form';
-import { getNextNumberValue } from '@/lib/numbering';
+import { getDocumentNumberPreviews, getNextNumberValue } from '@/lib/numbering';
+import { BankAccountsCard, SerialSettingsCard, StampCard } from '@/components/settings/document-settings';
+import { listBankAccounts } from '@/lib/bank-accounts';
+import { DOC_TYPE_KEYS } from '@/lib/doc-types';
 import { PageHeader } from '@/components/ui/page-header';
 
 export const dynamic = 'force-dynamic';
@@ -11,6 +14,7 @@ export default async function SettingsPage() {
   await requireAdmin();
   const company = await getCompanySettings();
   const numberNext = await getNextNumberValue(company.numberPrefix, company.numberStart);
+  const [accounts, previews] = await Promise.all([listBankAccounts(), getDocumentNumberPreviews(company)]);
 
   return (
     <div className="space-y-4">
@@ -81,6 +85,27 @@ export default async function SettingsPage() {
           hasSmtpPass: Boolean(company.smtpPass),
         }}
       />
+
+      <BankAccountsCard
+        accounts={accounts.map((a) => ({
+          id: a.id,
+          bankName: a.bankName,
+          holderName: a.holderName,
+          iban: a.iban,
+          cardNumber: a.cardNumber,
+          accountNumber: a.accountNumber,
+          isDefault: a.isDefault,
+        }))}
+      />
+      <SerialSettingsCard
+        rows={DOC_TYPE_KEYS.map((key) => ({
+          key,
+          prefix: previews[key].setting.prefix,
+          next: previews[key].next,
+          pad: previews[key].setting.pad,
+        }))}
+      />
+      <StampCard stampDataUrl={company.stampDataUrl ?? null} />
     </div>
   );
 }

@@ -30,6 +30,7 @@ export default async function InvoiceDetailPage({
     where: { id },
     include: {
       items: { orderBy: { rowIndex: 'asc' } },
+      payments: { orderBy: { rowIndex: 'asc' } },
       createdBy: { select: { fullName: true } },
       revisions: {
         orderBy: { revisionNo: 'desc' },

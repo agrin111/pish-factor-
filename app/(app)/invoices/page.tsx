@@ -247,8 +247,8 @@ export default async function InvoicesPage({
                       >
                         {formatDocumentNumber(row.number)}
                       </Link>
-                      {row.docType === 'INVOICE' && (
-                        <div className="muted text-[11px]">{DOC_TYPE_LABEL.INVOICE}</div>
+                      {row.docType !== 'PROFORMA' && (
+                        <div className="muted text-[11px]">{DOC_TYPE_LABEL[row.docType]}</div>
                       )}
                     </td>
                     <td>

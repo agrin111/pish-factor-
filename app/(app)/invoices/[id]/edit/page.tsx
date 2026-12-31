@@ -5,6 +5,7 @@ import { getCompanySettings } from '@/lib/settings';
 import { InvoiceEditor } from '@/components/invoice-editor';
 import { formatJalali } from '@/lib/jalali';
 import { editorDefaults, loadEditorLists } from '@/lib/editor-data';
+import { readContracting } from '@/lib/official-document';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
 
   const quotation = await prisma.quotation.findUnique({
     where: { id },
-    include: { items: { orderBy: { rowIndex: 'asc' } } },
+    include: { items: { orderBy: { rowIndex: 'asc' } }, payments: { orderBy: { rowIndex: 'asc' } } },
   });
 
   if (!quotation) notFound();
@@ -29,12 +30,13 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
 
   if (!canEdit) redirect(`/invoices/${id}`);
 
-  const { customers, productMemory } = await loadEditorLists();
+  const { customers, productMemory, bankAccounts } = await loadEditorLists();
 
   return (
     <InvoiceEditor
       customers={customers}
       productMemory={productMemory}
+      bankAccounts={bankAccounts}
       defaults={editorDefaults(company)}
       existing={{
         id: quotation.id,
@@ -66,6 +68,13 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
         deliveryTerms: quotation.deliveryTerms,
         notes: quotation.notes,
         letterheadType: quotation.letterheadType,
+        bankAccountId: quotation.bankAccountId,
+        payments: quotation.payments.map((p) => ({
+          paidAt: p.paidAt ?? '',
+          amount: p.amount.toString(),
+          note: p.note ?? '',
+        })),
+        contracting: readContracting(quotation.contracting),
         items: quotation.items.map((item) => {
           const qtyNum = Number(item.quantity.toString());
           const rowWeightNum = Number(item.weightKg.toString());
@@ -91,6 +100,10 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
             branchCount: str(item.branchCount),
             lengthMeters: str(item.lengthMeters),
             weightKg: unitWeight,
+            lineKind: item.lineKind,
+            productCode: item.productCode ?? '',
+            shipDate: item.shipDate ?? '',
+            remark: item.remark ?? '',
           };
         }),
       }}

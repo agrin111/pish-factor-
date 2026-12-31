@@ -36,8 +36,23 @@ import {
   UNIT_LABEL,
 } from '@/lib/labels';
 import { addDays, formatJalali, parseJalaliInput } from '@/lib/jalali';
-import { computeClientTotals } from '@/lib/invoice-math';
 import { nameKey } from '@/lib/normalize';
+import { calcDocument, goodsWeightKg, type ContractingInput } from '@/lib/doc-calc';
+import { DOC_TYPE_KEYS, DOC_TYPE_SPECS, docSpec, type DocTypeKey, type LineKindKey } from '@/lib/doc-types';
+import {
+  BankAccountSelect,
+  ContractingEditor,
+  EMPTY_SIDE_ROWS,
+  PaymentsCard,
+  SideRowsCard,
+  contractingFromInput,
+  contractingToInput,
+  newPaymentRow,
+  type ContractingState,
+  type EditorBankAccount,
+  type PaymentRowState,
+  type SideRowsState,
+} from '@/components/editor/doc-extras';
 
 export interface EditorCustomer {
   id: string;
@@ -95,6 +110,9 @@ export interface EditorQuotation {
   deliveryTerms: string | null;
   notes: string | null;
   letterheadType: LetterheadType;
+  bankAccountId: string | null;
+  payments: { paidAt: string; amount: string; note: string }[];
+  contracting: ContractingInput | null;
   items: {
     id: string;
     productName: string;
@@ -105,6 +123,10 @@ export interface EditorQuotation {
     branchCount: string;
     lengthMeters: string;
     weightKg: string;
+    lineKind: LineKindKey;
+    productCode: string;
+    shipDate: string;
+    remark: string;
   }[];
 }
 
@@ -112,6 +134,11 @@ interface Props {
   customers: EditorCustomer[];
   productMemory: EditorProductMemory[];
   nextNumberPreview?: string;
+  /** پیش‌نمایش شمارهٔ بعدی هر نوع سند */
+  numberPreviews?: Partial<Record<DocTypeKey, string>>;
+  /** نوع سند پیش‌فرض برای سند جدید (از ?type=) */
+  initialDocType?: DocTypeKey;
+  bankAccounts?: EditorBankAccount[];
   defaults: {
     currency: 'TOMAN' | 'RIAL';
     includeVat: boolean;
@@ -134,7 +161,16 @@ interface RowState {
   branchCount: string;
   lengthMeters: string;
   weightKg: string;
+  productCode: string;
+  shipDate: string;
+  remark: string;
 }
+
+const SIDE_LABEL: Record<Exclude<LineKindKey, 'GOODS'>, string> = {
+  FREIGHT: 'کرایه بار',
+  WEIGHBRIDGE: 'باسکول',
+  LOADING: 'بارگیری',
+};
 
 let rowCounter = 0;
 const newKey = () => `row-${Date.now()}-${(rowCounter += 1)}`;
@@ -150,6 +186,9 @@ function emptyRow(): RowState {
     branchCount: '',
     lengthMeters: '',
     weightKg: '0',
+    productCode: '',
+    shipDate: '',
+    remark: '',
   };
 }
 
@@ -169,11 +208,21 @@ const EMPTY_BUYER: EditorBuyer = {
 
 const SUGGESTION_LIMIT = 12;
 
-export function InvoiceEditor({ customers, productMemory, nextNumberPreview, defaults, existing }: Props) {
+export function InvoiceEditor({
+  customers,
+  productMemory,
+  nextNumberPreview,
+  numberPreviews,
+  initialDocType,
+  bankAccounts = [],
+  defaults,
+  existing,
+}: Props) {
   const router = useRouter();
 
   const [buyer, setBuyer] = useState<EditorBuyer>(existing?.buyer ?? EMPTY_BUYER);
-  const [docType, setDocType] = useState<DocType>(existing?.docType ?? 'PROFORMA');
+  const [docType, setDocTypeState] = useState<DocType>(existing?.docType ?? initialDocType ?? 'PROFORMA');
+  const spec = docSpec(docType);
   const [saleType, setSaleType] = useState<SaleType>(existing?.saleType ?? 'CASH');
   const [issueDate, setIssueDate] = useState(
     existing?.issueDateLabel ?? formatJalali(new Date()),
@@ -183,7 +232,38 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
   const [currency, setCurrency] = useState<'TOMAN' | 'RIAL'>(
     existing?.currency ?? defaults.currency,
   );
-  const [includeVat, setIncludeVat] = useState(existing?.includeVat ?? defaults.includeVat);
+  const [includeVat, setIncludeVat] = useState(
+    existing?.includeVat ?? (initialDocType ? DOC_TYPE_SPECS[initialDocType].defaultIncludeVat : defaults.includeVat),
+  );
+  // ردیف‌های جانبی، واریزی‌ها، حساب بانکی و جدول پیمانکاری
+  const [sideRows, setSideRows] = useState<SideRowsState>(() => {
+    const out = { ...EMPTY_SIDE_ROWS };
+    for (const item of existing?.items ?? []) {
+      if (item.lineKind === 'FREIGHT') out.freight = String(toNumber(item.quantity) * toNumber(item.unitPrice));
+      if (item.lineKind === 'WEIGHBRIDGE') out.weighbridge = String(toNumber(item.quantity) * toNumber(item.unitPrice));
+      if (item.lineKind === 'LOADING') {
+        out.loadingRate = item.unitPrice;
+        out.loadingKg = item.quantity;
+      }
+    }
+    return out;
+  });
+  const [payments, setPayments] = useState<PaymentRowState[]>(
+    () => existing?.payments.map((p) => newPaymentRow(p)) ?? [],
+  );
+  const defaultBankId = bankAccounts.find((a) => a.isDefault)?.id ?? bankAccounts[0]?.id ?? '';
+  const [bankAccountId, setBankAccountId] = useState<string>(
+    existing ? (existing.bankAccountId ?? '') : spec.bankDefault ? defaultBankId : '',
+  );
+  const [contracting, setContracting] = useState<ContractingState>(() => contractingFromInput(existing?.contracting));
+  const setDocType = (next: DocType) => {
+    setDocTypeState(next);
+    // مالیات پیش‌فرض هر قالب: رسمی و خدمات ۱۰٪، صورت حساب غیررسمی و فرم‌ها بدون مالیات
+    const nextSpec = docSpec(next);
+    if (nextSpec.bankDefault && !bankAccountId) setBankAccountId(defaultBankId);
+    if (nextSpec.vatMode === 'none') setIncludeVat(false);
+    else if (!existing) setIncludeVat(nextSpec.defaultIncludeVat);
+  };
   const [vatRate, setVatRate] = useState(existing?.vatRate ?? defaults.vatRate);
   const [transportCost, setTransportCost] = useState(existing?.transportCost ?? '0');
   const [discountAmount, setDiscountAmount] = useState(existing?.discountAmount ?? '0');
@@ -200,7 +280,7 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
 
   const [rows, setRows] = useState<RowState[]>(
     existing && existing.items.length > 0
-      ? existing.items.map((item) => ({
+      ? existing.items.filter((item) => (item.lineKind ?? 'GOODS') === 'GOODS').map((item) => ({
           key: newKey(),
           productName: item.productName,
           unit: item.unit,
@@ -210,6 +290,9 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
           branchCount: item.branchCount,
           lengthMeters: item.lengthMeters,
           weightKg: item.weightKg,
+          productCode: item.productCode ?? '',
+          shipDate: item.shipDate ?? '',
+          remark: item.remark ?? '',
         }))
       : [emptyRow()],
   );
@@ -220,21 +303,41 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
 
   const currencyLabel = currency === 'RIAL' ? 'ریال' : 'تومان';
 
-  const totals = useMemo(
-    () =>
-      computeClientTotals({
-        items: rows.map((row) => ({
-          quantity: toNumber(row.quantity),
-          unitPrice: toNumber(row.unitPrice),
-          lineDiscount: toNumber(row.lineDiscount),
-        })),
-        includeVat,
-        vatRate: toNumber(vatRate),
-        transportCost: toNumber(transportCost),
-        discountAmount: toNumber(discountAmount),
-      }),
-    [rows, includeVat, vatRate, transportCost, discountAmount],
+  const autoLoadingKg = useMemo(
+    () => goodsWeightKg(rows.map((row) => ({ quantity: toNumber(row.quantity), unit: row.unit }))),
+    [rows],
   );
+
+  /** ردیف‌های جانبی صورت حساب غیررسمی به شکل ردیف‌های سند (فقط آن‌هایی که مبلغ دارند) */
+  const sideItems = useMemo(() => {
+    if (!spec.sideRows) return [] as { kind: Exclude<LineKindKey, 'GOODS'>; quantity: number; unitPrice: number; unit: UnitType }[];
+    const out: { kind: Exclude<LineKindKey, 'GOODS'>; quantity: number; unitPrice: number; unit: UnitType }[] = [];
+    if (toNumber(sideRows.freight) > 0) out.push({ kind: 'FREIGHT', quantity: 1, unitPrice: toNumber(sideRows.freight), unit: 'SERVICE' });
+    if (toNumber(sideRows.weighbridge) > 0)
+      out.push({ kind: 'WEIGHBRIDGE', quantity: 1, unitPrice: toNumber(sideRows.weighbridge), unit: 'SERVICE' });
+    const kg = sideRows.loadingKg.trim() ? toNumber(sideRows.loadingKg) : autoLoadingKg;
+    if (toNumber(sideRows.loadingRate) > 0 && kg > 0)
+      out.push({ kind: 'LOADING', quantity: kg, unitPrice: toNumber(sideRows.loadingRate), unit: 'KILOGRAM' });
+    return out;
+  }, [spec.sideRows, sideRows, autoLoadingKg]);
+
+  const totals = useMemo(() => {
+    const calc = calcDocument({
+      items: [
+        ...rows.map((row) => ({
+          quantity: toNumber(row.quantity),
+          unitPrice: spec.priced ? toNumber(row.unitPrice) : 0,
+          lineDiscount: spec.hasDiscount ? toNumber(row.lineDiscount) : 0,
+        })),
+        ...sideItems.map((item) => ({ quantity: item.quantity, unitPrice: item.unitPrice })),
+      ],
+      vat: { mode: spec.vatMode, include: spec.vatMode !== 'none' && includeVat, rate: toNumber(vatRate) },
+      transportCost: toNumber(transportCost),
+      discountAmount: toNumber(discountAmount),
+      payments: spec.payments ? payments.map((p) => ({ amount: toNumber(p.amount) })) : [],
+    });
+    return { ...calc, transport: calc.transportCost, discount: calc.discountAmount };
+  }, [rows, sideItems, spec, includeVat, vatRate, transportCost, discountAmount, payments]);
 
   const sortedMemory = useMemo(
     () =>
@@ -455,17 +558,42 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
     deliveryTerms,
     notes,
     letterheadType,
-    items: rows.map((row, index) => ({
-      rowIndex: index + 1,
-      productName: row.productName,
-      unit: row.unit,
-      quantity: toNumber(row.quantity),
-      unitPrice: toNumber(row.unitPrice),
-      lineDiscount: toNumber(row.lineDiscount),
-      branchCount: toNumber(row.branchCount) || undefined,
-      lengthMeters: toNumber(row.lengthMeters) || undefined,
-      weightKg: toNumber(row.weightKg),
-    })),
+    bankAccountId: spec.showsBank ? bankAccountId || undefined : undefined,
+    payments: spec.payments
+      ? payments
+          .filter((p) => toNumber(p.amount) > 0)
+          .map((p) => ({ paidAt: p.paidAt, amount: toNumber(p.amount), note: p.note }))
+      : [],
+    contracting: spec.contracting ? contractingToInput(contracting) : undefined,
+    items: spec.contracting
+      ? []
+      : [
+          ...rows.map((row, index) => ({
+            rowIndex: index + 1,
+            productName: row.productName,
+            unit: row.unit,
+            quantity: toNumber(row.quantity),
+            unitPrice: spec.priced ? toNumber(row.unitPrice) : 0,
+            lineDiscount: spec.hasDiscount ? toNumber(row.lineDiscount) : 0,
+            branchCount: toNumber(row.branchCount) || undefined,
+            lengthMeters: toNumber(row.lengthMeters) || undefined,
+            weightKg: toNumber(row.weightKg),
+            lineKind: 'GOODS',
+            productCode: row.productCode,
+            shipDate: row.shipDate,
+            remark: row.remark,
+          })),
+          ...sideItems.map((item, i) => ({
+            rowIndex: rows.length + i + 1,
+            productName: SIDE_LABEL[item.kind],
+            unit: item.unit,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            lineDiscount: 0,
+            weightKg: 0,
+            lineKind: item.kind,
+          })),
+        ],
   });
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -480,17 +608,25 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
       setClientError('تاریخ صدور معتبر نیست. نمونه صحیح: ۱۴۰۵/۰۹/۱۸');
       return;
     }
-    if (rows.length === 0 || rows.some((row) => !row.productName.trim())) {
-      setClientError('هر ردیف باید شرح کالا یا خدمات داشته باشد.');
-      return;
-    }
-    if (rows.some((row) => toNumber(row.quantity) <= 0)) {
-      setClientError('تعداد/مقدار هر ردیف باید بزرگ‌تر از صفر باشد.');
-      return;
-    }
-    if (rows.some((row) => row.unitPrice.trim() === '')) {
-      setClientError('مبلغ واحد هر ردیف را وارد کنید.');
-      return;
+    if (spec.contracting) {
+      const input = contractingToInput(contracting);
+      if (!input.sections.some((section) => section.rows.length > 0)) {
+        setClientError('حداقل یک ردیف با شرح در جدول صورت وضعیت وارد کنید.');
+        return;
+      }
+    } else {
+      if (rows.length === 0 || rows.some((row) => !row.productName.trim())) {
+        setClientError('هر ردیف باید شرح کالا یا خدمات داشته باشد.');
+        return;
+      }
+      if (rows.some((row) => toNumber(row.quantity) <= 0)) {
+        setClientError('تعداد/مقدار هر ردیف باید بزرگ‌تر از صفر باشد.');
+        return;
+      }
+      if (spec.priced && rows.some((row) => row.unitPrice.trim() === '')) {
+        setClientError('مبلغ واحد هر ردیف را وارد کنید.');
+        return;
+      }
     }
 
     const formData = new FormData();
@@ -543,7 +679,19 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
   );
 
   const cellClass = 'input-cell numeric text-left';
-  const colCount = 9 + (showExtraCols ? 4 : 0);
+  const hasCode = spec.columns.includes('productCode');
+  const hasShipDate = spec.columns.includes('shipDate');
+  const hasRemark = spec.columns.includes('remark');
+  const lineVat = spec.vatMode === 'line';
+  const colCount =
+    5 +
+    (hasCode ? 1 : 0) +
+    (hasShipDate ? 1 : 0) +
+    (hasRemark ? 1 : 0) +
+    (spec.priced ? 2 : 0) +
+    (spec.hasDiscount ? 1 : 0) +
+    (lineVat ? 1 : 0) +
+    (showExtraCols ? 2 + (spec.hasDiscount ? 1 : 0) + (lineVat ? 1 : 0) : 0);
 
   return (
     <form
@@ -569,9 +717,9 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
                 `صدور ${docLabel}`
               )}
             </h1>
-            {!existing && nextNumberPreview ? (
+            {!existing && (numberPreviews?.[docType as DocTypeKey] ?? nextNumberPreview) ? (
               <span className="badge badge-gray numeric">
-                شمارهٔ بعدی {formatDocumentNumber(nextNumberPreview)}
+                شمارهٔ بعدی {formatDocumentNumber(numberPreviews?.[docType as DocTypeKey] ?? nextNumberPreview ?? '')}
               </span>
             ) : null}
           </div>
@@ -616,19 +764,21 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
       <section className="card">
         <div className="card-pad grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto]">
           <div>
-            <span className="label">نوع سند</span>
-            <div className="segmented" role="group" aria-label="نوع سند">
-              {(['PROFORMA', 'INVOICE'] as DocType[]).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  aria-pressed={docType === item}
-                  onClick={() => setDocType(item)}
-                >
-                  {DOC_TYPE_LABEL[item]}
-                </button>
+            <label className="label" htmlFor="docType">
+              نوع سند
+            </label>
+            <select
+              id="docType"
+              className="select"
+              value={docType}
+              onChange={(event) => setDocType(event.target.value as DocType)}
+            >
+              {DOC_TYPE_KEYS.map((item) => (
+                <option key={item} value={item}>
+                  {DOC_TYPE_SPECS[item].label}
+                </option>
               ))}
-            </div>
+            </select>
           </div>
 
           <div>
@@ -646,7 +796,7 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
             />
           </div>
 
-          <div>
+          <div className={spec.saleTypeRow ? undefined : 'hidden'}>
             <span className="label">شرایط و نحوه فروش</span>
             <div className="segmented" role="radiogroup" aria-label="شرایط و نحوه فروش">
               {(['CASH', 'CREDIT'] as SaleType[]).map((item) => (
@@ -664,9 +814,9 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
             </div>
           </div>
 
-          <div>
+          <div className={spec.vatMode === 'none' ? 'hidden' : undefined}>
             <label className="label" htmlFor="vatRate">
-              مالیات و عوارض
+              {spec.vatMode === 'document' ? 'ارزش افزوده (یک‌جا روی جمع کل)' : 'مالیات و عوارض'}
             </label>
             <div className="flex items-center gap-3">
               <div className="relative flex-1">
@@ -896,6 +1046,10 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
       </section>
 
       {/* ------------------------------------------------------------ اقلام */}
+      {spec.contracting && (
+        <ContractingEditor value={contracting} onChange={setContracting} currencyLabel={currencyLabel} />
+      )}
+      {!spec.contracting && (
       <section className="card overflow-hidden">
         <div className="card-head flex-wrap">
           <div>
@@ -923,17 +1077,20 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
             <thead>
               <tr>
                 <th style={{ width: 44 }} className="!text-center">#</th>
-                <th>شرح کالا یا خدمات</th>
+                {hasCode && <th style={{ width: 100 }}>کد کالا</th>}
+                {hasShipDate && <th style={{ width: 120 }}>تاریخ ارسال</th>}
+                <th>{spec.priced ? 'شرح کالا یا خدمات' : 'شرح درخواست'}</th>
                 {showExtraCols && <th style={{ width: 80 }}>تعداد شاخه</th>}
                 {showExtraCols && <th style={{ width: 80 }}>طول (متر)</th>}
                 <th style={{ width: 110 }}>مقدار</th>
                 <th style={{ width: 104 }}>واحد</th>
-                <th style={{ width: 140 }}>مبلغ واحد</th>
-                <th style={{ width: 120 }}>تخفیف</th>
-                <th style={{ width: 130 }} className="!text-left">مبلغ کل</th>
-                {showExtraCols && <th style={{ width: 130 }} className="!text-left">پس از تخفیف</th>}
-                {showExtraCols && <th style={{ width: 110 }} className="!text-left">مالیات</th>}
-                <th style={{ width: 140 }} className="!text-left">جمع با مالیات</th>
+                {hasRemark && <th style={{ width: 220 }}>توضیحات</th>}
+                {spec.priced && <th style={{ width: 140 }}>مبلغ واحد</th>}
+                {spec.hasDiscount && <th style={{ width: 120 }}>تخفیف</th>}
+                {spec.priced && <th style={{ width: 130 }} className="!text-left">مبلغ کل</th>}
+                {showExtraCols && spec.hasDiscount && <th style={{ width: 130 }} className="!text-left">پس از تخفیف</th>}
+                {showExtraCols && lineVat && <th style={{ width: 110 }} className="!text-left">مالیات</th>}
+                {lineVat && <th style={{ width: 140 }} className="!text-left">جمع با مالیات</th>}
                 <th style={{ width: 92 }} aria-label="عملیات ردیف" />
               </tr>
             </thead>
@@ -943,6 +1100,33 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
                 return (
                   <tr key={row.key} className="group" onKeyDown={(event) => handleRowKeyDown(event, index)}>
                     <td className="numeric text-center text-xs text-steel-400">{formatNumber(index + 1, 0)}</td>
+                    {hasCode && (
+                      <td>
+                        <input
+                          className="input-cell numeric"
+                          dir="ltr"
+                          value={row.productCode}
+                          onChange={(event) => updateRow(row.key, { productCode: event.target.value })}
+                          aria-label="کد کالا"
+                          data-row={index}
+                          data-col="code"
+                        />
+                      </td>
+                    )}
+                    {hasShipDate && (
+                      <td>
+                        <input
+                          className="input-cell numeric"
+                          dir="ltr"
+                          value={toPersianDigits(row.shipDate)}
+                          placeholder="۱۴۰۵/۱۰/۰۹"
+                          onChange={(event) => updateRow(row.key, { shipDate: toEnglishDigits(event.target.value) })}
+                          aria-label="تاریخ ارسال"
+                          data-row={index}
+                          data-col="shipDate"
+                        />
+                      </td>
+                    )}
                     <td className="min-w-[220px]">
                       <AutocompleteInput
                         className="input-cell font-medium"
@@ -1012,47 +1196,67 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
                         ))}
                       </select>
                     </td>
-                    <td>
-                      <NumberField
-                        className={cellClass}
-                        grouped
-                        value={row.unitPrice}
-                        placeholder="۰"
-                        onValueChange={(next) => updateRow(row.key, { unitPrice: next })}
-                        aria-label="مبلغ واحد"
-                        data-row={index}
-                        data-col="unitPrice"
-                      />
-                    </td>
-                    <td>
-                      <NumberField
-                        className={cellClass}
-                        grouped
-                        value={row.lineDiscount}
-                        placeholder="—"
-                        allowDecimal={false}
-                        onValueChange={(next) => updateRow(row.key, { lineDiscount: next })}
-                        aria-label="مبلغ تخفیف"
-                        data-row={index}
-                        data-col="discount"
-                      />
-                    </td>
-                    <td className="numeric !pl-4 text-left text-steel-600">
-                      {formatNumber(line?.lineTotal ?? 0, 0)}
-                    </td>
-                    {showExtraCols && (
+                    {hasRemark && (
+                      <td>
+                        <input
+                          className="input-cell"
+                          value={row.remark}
+                          onChange={(event) => updateRow(row.key, { remark: event.target.value })}
+                          aria-label="توضیحات ردیف"
+                          data-row={index}
+                          data-col="remark"
+                        />
+                      </td>
+                    )}
+                    {spec.priced && (
+                      <td>
+                        <NumberField
+                          className={cellClass}
+                          grouped
+                          value={row.unitPrice}
+                          placeholder="۰"
+                          onValueChange={(next) => updateRow(row.key, { unitPrice: next })}
+                          aria-label="مبلغ واحد"
+                          data-row={index}
+                          data-col="unitPrice"
+                        />
+                      </td>
+                    )}
+                    {spec.hasDiscount && (
+                      <td>
+                        <NumberField
+                          className={cellClass}
+                          grouped
+                          value={row.lineDiscount}
+                          placeholder="—"
+                          allowDecimal={false}
+                          onValueChange={(next) => updateRow(row.key, { lineDiscount: next })}
+                          aria-label="مبلغ تخفیف"
+                          data-row={index}
+                          data-col="discount"
+                        />
+                      </td>
+                    )}
+                    {spec.priced && (
+                      <td className="numeric !pl-4 text-left text-steel-600">
+                        {formatNumber(line?.lineTotal ?? 0, 0)}
+                      </td>
+                    )}
+                    {showExtraCols && spec.hasDiscount && (
                       <td className="numeric !pl-4 text-left text-steel-600">
                         {formatNumber(line?.afterDiscount ?? 0, 0)}
                       </td>
                     )}
-                    {showExtraCols && (
+                    {showExtraCols && lineVat && (
                       <td className="numeric !pl-4 text-left text-steel-600">
                         {formatNumber(line?.lineVat ?? 0, 0)}
                       </td>
                     )}
-                    <td className="numeric !pl-4 text-left font-semibold">
-                      {formatNumber(line?.lineGrandTotal ?? 0, 0)}
-                    </td>
+                    {lineVat && (
+                      <td className="numeric !pl-4 text-left font-semibold">
+                        {formatNumber(line?.lineGrandTotal ?? 0, 0)}
+                      </td>
+                    )}
                     <td className="!px-1">
                       <div className="flex flex-nowrap items-center justify-center gap-0.5 opacity-40 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                         <button
@@ -1109,9 +1313,27 @@ export function InvoiceEditor({ customers, productMemory, nextNumberPreview, def
           </table>
         </div>
       </section>
+      )}
+
+      {spec.sideRows && (
+        <SideRowsCard value={sideRows} onChange={setSideRows} autoKg={autoLoadingKg} currencyLabel={currencyLabel} />
+      )}
+      {spec.payments && (
+        <PaymentsCard rows={payments} onChange={setPayments} total={totals.grandTotal} currencyLabel={currencyLabel} />
+      )}
+      {spec.showsBank && (
+        <section className="card card-pad">
+          <BankAccountSelect
+            accounts={bankAccounts}
+            value={bankAccountId}
+            onChange={setBankAccountId}
+            allowNone={!spec.bankDefault}
+          />
+        </section>
+      )}
 
       {/* ------------------------------------------------------------ توضیحات */}
-      <section className="card card-pad">
+      <section className={`card card-pad${spec.showsTerms ? '' : ' hidden'}`}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <label className="section-title" htmlFor="notes">
             توضیحات
