@@ -1,7 +1,7 @@
 {
   "name": "pish-factor",
   "productName": "Aghrin PishFactor",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "main": "desktop/main.cjs",
   "description": "Aghrin PishFactor — سامانه صدور پیش‌فاکتور شرکت آهن آگرین",
