@@ -43,9 +43,18 @@ export const UNIT_LABEL: Record<UnitType, string> = {
   SERVICE: 'سرویس',
 };
 
+/** نام کوتاه هر نوع سند (فهرست‌ها، عنوان فرم)؛ عنوان چاپی و جزئیات در lib/doc-types.ts */
 export const DOC_TYPE_LABEL: Record<DocType, string> = {
   PROFORMA: 'پیش فاکتور',
   INVOICE: 'فاکتور فروش',
+  PROFORMA_SIMPLE: 'پیش فاکتور ساده',
+  SERVICES: 'پیش فاکتور خدمات',
+  INFORMAL_INVOICE: 'صورت حساب فروش',
+  MULTI_STAGE: 'صورتحساب چندمرحله‌ای',
+  STATEMENT: 'صورت وضعیت',
+  CONTRACTING: 'صورت وضعیت پیمانکاری',
+  GOODS_REQUEST: 'درخواست استعلام کالا',
+  DELIVERY: 'فرم تحویل کالا',
 };
 
 export const SALE_TYPE_LABEL: Record<SaleType, string> = {

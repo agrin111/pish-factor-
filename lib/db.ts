@@ -17,6 +17,8 @@ interface MockStore {
   quotationStatusHistory: Row[];
   quotationRevision: Row[];
   productMemory: Row[];
+  quotationPayment: Row[];
+  bankAccount: Row[];
   companySettings: Row[];
   numberSequence: Row[];
   auditLog: Row[];
@@ -94,6 +96,8 @@ function createInitialMockStore(): MockStore {
     quotationStatusHistory: [],
     quotationRevision: [],
     productMemory: [],
+    quotationPayment: [],
+    bankAccount: [],
     companySettings: [
       {
         id: 1,
@@ -123,6 +127,8 @@ function createInitialMockStore(): MockStore {
         defaultValidDays: REAL_COMPANY_PROFILE.defaultValidDays,
         numberPrefix: REAL_COMPANY_PROFILE.numberPrefix,
         numberStart: REAL_COMPANY_PROFILE.numberStart,
+        serialConfig: null,
+        stampDataUrl: null,
         miscCompanyName: null,
         miscSubtitle: null,
         miscLogoDataUrl: null,
@@ -191,6 +197,13 @@ function persistMockStore(store: MockStore): void {
 
 const ZERO = () => new Prisma.Decimal(0);
 
+/** Prisma.DbNull / JsonNull در ذخیره‌سازی محلی همان null است */
+function normalizeJsonNulls(data: Row): void {
+  for (const [key, value] of Object.entries(data)) {
+    if (value === Prisma.DbNull || value === Prisma.JsonNull) data[key] = null;
+  }
+}
+
 /**
  * ارتقای فایل ذخیره‌سازی محلی نسخه‌های قبلی به ساختار جدید (معادل migration
  * 20261228000000_real_workflow). داده‌های کاربر حذف نمی‌شود؛ کاتالوگ هم دیگر اضافه نمی‌شود.
@@ -199,6 +212,8 @@ function upgradeLoadedStore(store: MockStore): boolean {
   let changed = false;
   store.quotationRevision ??= [];
   store.productMemory ??= [];
+  store.quotationPayment ??= [];
+  store.bankAccount ??= [];
   store.quotation = store.quotation.map((q) => ({
     letterheadType: 'MAIN',
     customerPhone: null,
@@ -211,6 +226,11 @@ function upgradeLoadedStore(store: MockStore): boolean {
     docType: 'PROFORMA',
     saleType: 'CASH',
     itemsDiscount: ZERO(),
+    bankAccountId: null,
+    bankSnapshot: null,
+    contracting: null,
+    paidAmount: ZERO(),
+    remainingAmount: q.grandTotal ?? ZERO(),
     ...q,
     customerMobile: q.customerMobile ?? '',
   }));
@@ -219,6 +239,10 @@ function upgradeLoadedStore(store: MockStore): boolean {
     lineVat: ZERO(),
     branchCount: null,
     lengthMeters: null,
+    lineKind: 'GOODS',
+    productCode: null,
+    shipDate: null,
+    remark: null,
     ...item,
     lineGrandTotal: item.lineGrandTotal ?? item.lineTotal ?? ZERO(),
   }));
@@ -451,6 +475,15 @@ function hydrateRow(
           return applySelect(r, sel);
         });
       }
+      if (inc.payments) {
+        let pays = store.quotationPayment.filter((p) => p.quotationId === row.id);
+        const payOpt = inc.payments as Row;
+        if (typeof payOpt === 'object' && payOpt.orderBy) pays = sortRows(pays, payOpt.orderBy as Row);
+        result.payments = pays;
+      }
+      if (inc.bankAccount) {
+        result.bankAccount = store.bankAccount.find((b) => b.id === row.bankAccountId) ?? null;
+      }
       if (inc._count) {
         result._count = {
           items: store.quotationItem.filter((i) => i.quotationId === row.id).length,
@@ -512,8 +545,11 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
       const rawData = { ...args.data };
       const nestedItems = rawData.items as { create?: Row[] } | undefined;
       const nestedHistory = rawData.statusHistory as { create?: Row | Row[] } | undefined;
+      const nestedPayments = rawData.payments as { create?: Row[] } | undefined;
       delete rawData.items;
       delete rawData.statusHistory;
+      delete rawData.payments;
+      normalizeJsonNulls(rawData);
 
       if (
         table === 'user' ||
@@ -558,6 +594,9 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
             });
           }
         }
+        for (const payment of nestedPayments?.create ?? []) {
+          store.quotationPayment.push({ ...payment, id: randomUUID(), quotationId: id, createdAt: now });
+        }
         if (nestedHistory?.create) {
           const entries = Array.isArray(nestedHistory.create) ? nestedHistory.create : [nestedHistory.create];
           for (const entry of entries) {
@@ -580,7 +619,10 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
       const now = new Date();
       const rawData = { ...args.data };
       const nestedItems = rawData.items as { create?: Row[] } | undefined;
+      const nestedPayments = rawData.payments as { create?: Row[] } | undefined;
       delete rawData.items;
+      delete rawData.payments;
+      normalizeJsonNulls(rawData);
 
       for (const [k, v] of Object.entries(rawData)) {
         if (v !== undefined) row[k] = v;
@@ -594,6 +636,11 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
             id: randomUUID(),
             quotationId: row.id,
           });
+        }
+      }
+      if (table === 'quotation') {
+        for (const payment of nestedPayments?.create ?? []) {
+          store.quotationPayment.push({ ...payment, id: randomUUID(), quotationId: row.id, createdAt: now });
         }
       }
 
@@ -629,6 +676,10 @@ function createModelDelegate(table: keyof MockStore, store: MockStore) {
         store.quotationItem = store.quotationItem.filter((i) => i.quotationId !== removed.id);
         store.quotationStatusHistory = store.quotationStatusHistory.filter((h) => h.quotationId !== removed.id);
         store.quotationRevision = store.quotationRevision.filter((r) => r.quotationId !== removed.id);
+        store.quotationPayment = store.quotationPayment.filter((p) => p.quotationId !== removed.id);
+      }
+      if (table === 'bankAccount') {
+        for (const q of store.quotation) if (q.bankAccountId === removed.id) q.bankAccountId = null;
       }
       persistMockStore(store);
       return removed;
@@ -685,6 +736,8 @@ function createMockPrisma(): Record<string, unknown> {
     quotationStatusHistory: createModelDelegate('quotationStatusHistory', store),
     quotationRevision: createModelDelegate('quotationRevision', store),
     productMemory: createModelDelegate('productMemory', store),
+    quotationPayment: createModelDelegate('quotationPayment', store),
+    bankAccount: createModelDelegate('bankAccount', store),
     companySettings: createModelDelegate('companySettings', store),
     numberSequence: createModelDelegate('numberSequence', store),
     auditLog: createModelDelegate('auditLog', store),

@@ -1,4 +1,4 @@
-import { Prisma, type Quotation, type QuotationItem } from '@prisma/client';
+import { Prisma, type Quotation, type QuotationItem, type QuotationPayment } from '@prisma/client';
 
 /**
  * تصویر کامل یک سند (سربرگ + ردیف‌ها + جمع‌ها) برای جدول QuotationRevision.
@@ -8,7 +8,12 @@ export interface QuotationSnapshot {
   version: 1;
   quotation: Record<string, unknown>;
   items: Record<string, unknown>[];
+  /** واریزی‌ها (از نسخهٔ ۱.۲) */
+  payments?: Record<string, unknown>[];
 }
+
+/** ستون‌های JSON سند که باید در تصویر بمانند */
+const JSON_QUOTATION_FIELDS = ['bankSnapshot', 'contracting'] as const;
 
 const DECIMAL_QUOTATION_FIELDS = [
   'vatRate',
@@ -19,6 +24,8 @@ const DECIMAL_QUOTATION_FIELDS = [
   'vatAmount',
   'grandTotal',
   'totalWeightKg',
+  'paidAmount',
+  'remainingAmount',
 ] as const;
 const DATE_QUOTATION_FIELDS = ['issueDate', 'validUntil', 'createdAt', 'updatedAt'] as const;
 const DECIMAL_ITEM_FIELDS = [
@@ -41,11 +48,18 @@ function toPlain(value: unknown): unknown {
 }
 
 export function buildQuotationSnapshot(
-  quotation: Quotation & { items: QuotationItem[] },
+  quotation: Quotation & { items: QuotationItem[]; payments?: QuotationPayment[] },
 ): QuotationSnapshot {
-  const { items, ...header } = quotation as Quotation & { items: QuotationItem[] } & Record<string, unknown>;
+  const { items, payments, ...header } = quotation as Quotation & {
+    items: QuotationItem[];
+    payments?: QuotationPayment[];
+  } & Record<string, unknown>;
   const plainHeader: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(header)) {
+    if ((JSON_QUOTATION_FIELDS as readonly string[]).includes(key)) {
+      plainHeader[key] = value === undefined ? null : JSON.parse(JSON.stringify(value));
+      continue;
+    }
     if (value && typeof value === 'object' && !(value instanceof Date) && !Prisma.Decimal.isDecimal(value)) {
       continue; // روابط (customer، createdBy، ...) در تصویر ذخیره نمی‌شوند
     }
@@ -61,13 +75,20 @@ export function buildQuotationSnapshot(
         for (const [key, value] of Object.entries(item)) out[key] = toPlain(value);
         return out;
       }),
+    payments: [...(payments ?? [])]
+      .sort((a, b) => a.rowIndex - b.rowIndex)
+      .map((payment) => {
+        const out: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(payment)) out[key] = toPlain(value);
+        return out;
+      }),
   };
 }
 
 /** بازسازی سند از تصویر ذخیره‌شده (برای نمایش فقط‌خواندنی، چاپ و PDF) */
 export function restoreQuotationSnapshot(
   snapshot: unknown,
-): (Quotation & { items: QuotationItem[] }) | null {
+): (Quotation & { items: QuotationItem[]; payments: QuotationPayment[] }) | null {
   if (!snapshot || typeof snapshot !== 'object') return null;
   const data = snapshot as Partial<QuotationSnapshot>;
   if (!data.quotation || !Array.isArray(data.items)) return null;
@@ -80,6 +101,11 @@ export function restoreQuotationSnapshot(
     customerProvince: null,
     customerCounty: null,
     customerPostalCode: null,
+    bankAccountId: null,
+    bankSnapshot: null,
+    contracting: null,
+    paidAmount: '0',
+    remainingAmount: data.quotation?.grandTotal ?? '0',
     ...data.quotation,
   };
   for (const field of DECIMAL_QUOTATION_FIELDS) {
@@ -95,6 +121,10 @@ export function restoreQuotationSnapshot(
       lineVat: '0',
       branchCount: null,
       lengthMeters: null,
+      lineKind: 'GOODS',
+      productCode: null,
+      shipDate: null,
+      remark: null,
       ...raw,
     };
     if (item.lineGrandTotal === undefined || item.lineGrandTotal === null) {
@@ -111,5 +141,11 @@ export function restoreQuotationSnapshot(
     return item as unknown as QuotationItem;
   });
 
-  return { ...(header as unknown as Quotation), items };
+  const payments = (Array.isArray(data.payments) ? data.payments : []).map((raw) => ({
+    ...raw,
+    amount: new Prisma.Decimal(String(raw.amount ?? 0)),
+    createdAt: new Date(String(raw.createdAt ?? new Date().toISOString())),
+  })) as unknown as QuotationPayment[];
+
+  return { ...(header as unknown as Quotation), items, payments };
 }

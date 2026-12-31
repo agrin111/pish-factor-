@@ -1,9 +1,9 @@
-import type { Quotation, QuotationItem, QuotationRevision } from '@prisma/client';
+import type { Quotation, QuotationItem, QuotationPayment, QuotationRevision } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { restoreQuotationSnapshot } from '@/lib/revisions';
 import type { SessionUser } from '@/lib/auth';
 
-export type OutputQuotation = Quotation & { items: QuotationItem[] };
+export type OutputQuotation = Quotation & { items: QuotationItem[]; payments?: QuotationPayment[] };
 
 /**
  * سند (یا یکی از نسخه‌های قبلی آن) برای خروجی PDF / اکسل / نمایش فقط‌خواندنی.
@@ -19,7 +19,7 @@ export async function loadQuotationForOutput(
 > {
   const quotation = await prisma.quotation.findUnique({
     where: { id },
-    include: { items: { orderBy: { rowIndex: 'asc' } } },
+    include: { items: { orderBy: { rowIndex: 'asc' } }, payments: { orderBy: { rowIndex: 'asc' } } },
   });
   if (!quotation) return { ok: false, status: 404, message: 'سند یافت نشد.' };
   if (user.role !== 'ADMIN' && quotation.createdById !== user.id) {

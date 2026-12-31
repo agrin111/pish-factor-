@@ -35,8 +35,34 @@ enum UnitType {
 
 /// نوع سند: پیش‌فاکتور یا فاکتور فروش (هر دو یک شمارهٔ سریال مشترک دارند)
 enum DocType {
+  /// پیش فاکتور رسمی (برگهٔ «پیش فاکتور رسمی»)
   PROFORMA
+  /// فاکتور فروش رسمی (کد کالا، مالیات، شبای شرکت)
   INVOICE
+  /// پیش فاکتور ساده با شمارهٔ عددی (برگهٔ «پیش فاکتور»)
+  PROFORMA_SIMPLE
+  /// پیش فاکتور خدمات / اجرت (برگهٔ «Sheet1»)
+  SERVICES
+  /// صورت حساب فروش غیررسمی، بدون مالیات، با کرایه بار/باسکول/بارگیری (برگهٔ «Sheet3»)
+  INFORMAL_INVOICE
+  /// صورتحساب فروش چندمرحله‌ای با تاریخ ارسال هر ردیف، واریزی و مانده (برگهٔ «فاکتور فروش»)
+  MULTI_STAGE
+  /// صورتحساب / صورت وضعیت با واریزی و مانده (برگهٔ «Sheet5»)
+  STATEMENT
+  /// صورت وضعیت پیمانکاری بر اساس وزن (برگهٔ «Sheet4»)
+  CONTRACTING
+  /// فرم درخواست استعلام کالا از تأمین‌کننده
+  GOODS_REQUEST
+  /// فرم تحویل کالا
+  DELIVERY
+}
+
+/// نوع ردیف: کالا/خدمت یا ردیف‌های جانبی صورت حساب غیررسمی
+enum LineKind {
+  GOODS
+  FREIGHT
+  WEIGHBRIDGE
+  LOADING
 }
 
 /// شرایط و نحوه فروش
@@ -207,6 +233,18 @@ model Quotation {
   notes          String?
   letterheadType LetterheadType @default(MAIN)
 
+  /// حساب بانکی انتخاب‌شده برای چاپ شبا (پیش‌فرض: حساب پیش‌فرض تنظیمات)
+  bankAccountId  String?
+  bankAccount    BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  /// تصویر حساب در زمان ذخیره (بانک، صاحب حساب، شبا، کارت، شماره حساب) تا چاپ اسناد قدیمی تغییر نکند
+  bankSnapshot   Json?
+  /// جمع واریزی‌ها (صورتحساب چندمرحله‌ای / صورت وضعیت)
+  paidAmount      Decimal @default(0) @db.Decimal(18, 2)
+  /// مانده = جمع کل − واریزی
+  remainingAmount Decimal @default(0) @db.Decimal(18, 2)
+  /// دادهٔ صورت وضعیت پیمانکاری (بخش‌ها، ردیف‌های وزنی، نرخ‌ها)
+  contracting     Json?
+
   createdById String
   createdBy   User   @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
@@ -216,6 +254,7 @@ model Quotation {
   items          QuotationItem[]
   statusHistory  QuotationStatusHistory[]
   revisions      QuotationRevision[]
+  payments       QuotationPayment[]
 
   @@index([status])
   @@index([createdAt])
@@ -254,8 +293,50 @@ model QuotationItem {
   /// طول هر شاخه به متر (اختیاری)
   lengthMeters   Decimal? @db.Decimal(10, 2)
   weightKg    Decimal  @default(0) @db.Decimal(12, 3)
+  /// نوع ردیف (کالا، کرایه بار، باسکول، بارگیری)
+  lineKind    LineKind @default(GOODS)
+  /// کد کالا (فاکتور فروش رسمی)
+  productCode String?
+  /// تاریخ ارسال (شمسی، صورتحساب چندمرحله‌ای)
+  shipDate    String?
+  /// توضیحات ردیف (فرم درخواست / تحویل کالا)
+  remark      String?
 
   @@index([quotationId])
+}
+
+/// واریزی‌های یک صورتحساب (مانده = جمع کل − جمع واریزی‌ها)
+model QuotationPayment {
+  id          String    @id @default(cuid())
+  quotationId String
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  rowIndex    Int       @default(1)
+  /// تاریخ شمسی واریز (متن، مثل 1405/10/09)
+  paidAt      String?
+  amount      Decimal   @db.Decimal(18, 2)
+  note        String?
+  createdAt   DateTime  @default(now())
+
+  @@index([quotationId])
+}
+
+/// حساب‌های بانکی شرکت (در تنظیمات؛ یکی پیش‌فرض). هیچ حسابی در کد ثابت نیست.
+model BankAccount {
+  id            String   @id @default(cuid())
+  bankName      String   @default("")
+  holderName    String
+  iban          String
+  cardNumber    String?
+  accountNumber String?
+  isDefault     Boolean  @default(false)
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  quotations Quotation[]
+
+  @@index([isDefault])
 }
 
 /// نسخه‌های قبلی هر سند؛ هنگام ویرایش، وضعیت پیش از تغییر اینجا ذخیره می‌شود.
@@ -337,6 +418,10 @@ model CompanySettings {
   numberPrefix         String   @default("00g")
   /// اولین شماره، وقتی هنوز هیچ سندی با این پیشوند صادر نشده
   numberStart          Int      @default(166)
+  /// شمارهٔ سریال هر نوع سند: { [docType]: { prefix, start, pad } }؛ خالی = پیش‌فرض
+  serialConfig         Json?
+  /// تصویر مهر شرکت (اختیاری؛ کنار «مهر و امضاء فروشنده» چاپ می‌شود)
+  stampDataUrl         String?
   miscCompanyName      String?
   miscSubtitle         String?
   miscLogoDataUrl      String?
