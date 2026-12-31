@@ -8,7 +8,8 @@ import type { DocType } from '@prisma/client';
 import { saveQuotationAction } from '@/actions/quotations';
 import { initialActionState } from '@/lib/forms';
 import { formatNumber, formatPersianText } from '@/lib/format';
-import { computeClientTotals } from '@/lib/invoice-math';
+import { calcDocument } from '@/lib/doc-calc';
+import { DOC_TYPE_KEYS, DOC_TYPE_SPECS, docSpec } from '@/lib/doc-types';
 import { DOC_TYPE_LABEL, UNIT_LABEL } from '@/lib/labels';
 import { formatJalali, parseJalaliInput } from '@/lib/jalali';
 import type { ExcelImportResult } from '@/lib/excel-import';
@@ -55,7 +56,7 @@ export function ExcelImportView({ defaults }: Props) {
       setSheetNames(data.result.sheetNames);
       setSheet(data.result.sheetName);
       setBuyerName(data.result.buyer.name);
-      setDocType('PROFORMA');
+      setDocType(data.result.docType);
     } catch {
       setError('ارتباط با سرور برقرار نشد.');
     } finally {
@@ -63,15 +64,16 @@ export function ExcelImportView({ defaults }: Props) {
     }
   };
 
+  const spec = docSpec(docType);
   const totals = result
-    ? computeClientTotals({
+    ? calcDocument({
         items: result.rows.map((row) => ({
           quantity: row.quantity,
           unitPrice: row.unitPrice,
-          lineDiscount: row.lineDiscount,
+          lineDiscount: spec.hasDiscount ? row.lineDiscount : 0,
         })),
-        includeVat: result.includeVat,
-        vatRate: result.vatRate,
+        vat: { mode: spec.vatMode, include: spec.vatMode !== 'none' && result.includeVat, rate: result.vatRate },
+        payments: spec.payments ? result.payments : [],
       })
     : null;
 
@@ -81,7 +83,7 @@ export function ExcelImportView({ defaults }: Props) {
       setError('نام خریدار را وارد کنید.');
       return;
     }
-    if (result.rows.length === 0) {
+    if (result.rows.length === 0 && !(spec.contracting && result.contracting)) {
       setError('هیچ ردیف کالایی برای ایجاد سند وجود ندارد.');
       return;
     }
@@ -99,21 +101,31 @@ export function ExcelImportView({ defaults }: Props) {
       validDays: defaults.validDays,
       status: 'DRAFT',
       currency: 'RIAL',
-      includeVat: result.includeVat,
+      includeVat: spec.vatMode !== 'none' && result.includeVat,
       vatRate: result.vatRate,
       transportCost: 0,
       discountAmount: 0,
       notes,
       letterheadType: 'MAIN',
-      items: result.rows.map((row, index) => ({
-        rowIndex: index + 1,
-        productName: row.description,
-        unit: row.unit,
-        quantity: row.quantity,
-        unitPrice: row.unitPrice,
-        lineDiscount: row.lineDiscount,
-        weightKg: 0,
-      })),
+      payments: spec.payments
+        ? result.payments.map((p) => ({ paidAt: p.date, amount: p.amount, note: p.note }))
+        : [],
+      contracting: spec.contracting ? (result.contracting ?? undefined) : undefined,
+      items: spec.contracting
+        ? []
+        : result.rows.map((row, index) => ({
+            rowIndex: index + 1,
+            productName: row.description,
+            unit: row.unit,
+            quantity: row.quantity,
+            unitPrice: spec.priced ? row.unitPrice : 0,
+            lineDiscount: spec.hasDiscount ? row.lineDiscount : 0,
+            weightKg: 0,
+            lineKind: spec.sideRows ? row.lineKind : 'GOODS',
+            productCode: row.productCode,
+            shipDate: row.shipDate,
+            remark: row.remark,
+          })),
     };
     const form = new FormData();
     form.set('payload', JSON.stringify(payload));
@@ -137,7 +149,7 @@ export function ExcelImportView({ defaults }: Props) {
     <div className="space-y-4">
       <PageHeader
         title="ورود از اکسل"
-        description="فایل پیش‌فاکتور اکسل (قالب «پیش فاکتور رسمی») را انتخاب کنید؛ پس از بررسی پیش‌نمایش، پیش‌نویس با شمارهٔ جدید ساخته می‌شود."
+        description="فایل پیش‌فاکتور اکسل (قالب‌های شرکت: پیش فاکتور رسمی، صورت حساب، صورتحساب چندمرحله‌ای، صورت وضعیت، فرم‌ها) را انتخاب کنید؛ نوع سند خودکار تشخیص داده می‌شود؛ پس از بررسی پیش‌نمایش، پیش‌نویس با شمارهٔ جدید ساخته می‌شود."
         actions={
           <Link href="/invoices" className="btn btn-secondary">
             بازگشت به آرشیو
@@ -240,8 +252,12 @@ export function ExcelImportView({ defaults }: Props) {
                 value={docType}
                 onChange={(event) => setDocType(event.target.value as DocType)}
               >
-                <option value="PROFORMA">{DOC_TYPE_LABEL.PROFORMA}</option>
-                <option value="INVOICE">{DOC_TYPE_LABEL.INVOICE}</option>
+                {DOC_TYPE_KEYS.map((key) => (
+                  <option key={key} value={key}>
+                    {DOC_TYPE_SPECS[key].label}
+                    {key === result.docType ? ' (تشخیص خودکار)' : ''}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="sm:col-span-2">
@@ -274,7 +290,18 @@ export function ExcelImportView({ defaults }: Props) {
             </div>
           </div>
 
-          <div className="card overflow-hidden">
+          {result.contracting && (
+            <div className="alert alert-info">
+              جدول صورت وضعیت پیمانکاری با {formatNumber(result.contracting.sections.length, 0)} بخش خوانده شد؛ مبلغ نهایی
+              محاسبه‌شده: {formatNumber(result.computedTotal, 0)}
+            </div>
+          )}
+          {result.payments.length > 0 && (
+            <div className="alert alert-info">
+              واریزی‌ها: {formatNumber(totals.paidAmount, 0)} · مانده: {formatNumber(totals.remainingAmount, 0)}
+            </div>
+          )}
+          <div className={`card overflow-hidden${result.rows.length ? '' : ' hidden'}`}>
             <div className="table-wrap !rounded-none !border-0">
               <table className="data" style={{ minWidth: 900 }}>
                 <thead>
@@ -335,7 +362,7 @@ export function ExcelImportView({ defaults }: Props) {
             </span>
             <button type="button" className="btn btn-primary" onClick={create} disabled={creating}>
               <FileSpreadsheet className="h-4 w-4" />
-              {creating ? 'در حال ایجاد...' : `ایجاد ${docType === 'PROFORMA' ? 'پیش‌فاکتور' : 'فاکتور فروش'}`}
+              {creating ? 'در حال ایجاد...' : `ایجاد ${DOC_TYPE_LABEL[docType]}`}
             </button>
           </div>
         </>

@@ -1,6 +1,7 @@
 import type { CellValue, Workbook, Worksheet } from 'exceljs';
 import type { DocType, UnitType } from '@prisma/client';
-import { computeTotals } from '@/lib/money';
+import { calcDocument, computeContracting, type ContractingInput, type ContractingRowInput } from '@/lib/doc-calc';
+import { docSpec, type LineKindKey } from '@/lib/doc-types';
 import { compactKey, normalizeFa } from '@/lib/normalize';
 import { normalizeNumberString } from '@/lib/format';
 
@@ -29,6 +30,17 @@ export interface ImportedRow {
   unitLabel: string;
   unitPrice: number;
   lineDiscount: number;
+  /** کالا یا ردیف جانبی (کرایه بار، باسکول، بارگیری) */
+  lineKind: LineKindKey;
+  productCode: string;
+  shipDate: string;
+  remark: string;
+}
+
+export interface ImportedPayment {
+  date: string;
+  amount: number;
+  note: string;
 }
 
 export interface ExcelImportResult {
@@ -42,6 +54,10 @@ export interface ExcelImportResult {
   rows: ImportedRow[];
   includeVat: boolean;
   vatRate: number;
+  /** واریزی‌ها (صورتحساب چندمرحله‌ای / صورت وضعیت) */
+  payments: ImportedPayment[];
+  /** جدول صورت وضعیت پیمانکاری */
+  contracting: ContractingInput | null;
   terms: string;
   /** جمعی که خود اکسل نشان می‌دهد (در صورت وجود) */
   excelTotal: number | null;
@@ -49,6 +65,8 @@ export interface ExcelImportResult {
   computedTotal: number;
   computedSubtotal: number;
   computedVat: number;
+  computedPaid: number;
+  computedRemaining: number;
   totalMismatch: boolean;
   warnings: string[];
 }
@@ -140,7 +158,10 @@ const stripLead = (value: string) => value.replace(/^[\s:：/\\\-–—]+/, '').
 
 // برچسب‌های بلوک مشخصات (به ترتیب: طولانی‌ترها اول تا «شهر» با «شهرستان» اشتباه نشود)
 const PARTY_LABELS: { key: keyof ImportedBuyer; re: string }[] = [
-  { key: 'name', re: 'نام\\s*شخص\\s*حقیقی\\s*/?\\s*حقوقی' },
+  {
+    key: 'name',
+    re: 'نام\\s*شخص\\s*حقیقی\\s*/?\\s*حقوقی|آقا[ی]?\\s*/\\s*خانم\\s*/\\s*شرکت|نام\\s*تأمین\\s*کننده|تحویل\\s*گیرنده\\s*/\\s*پروژه',
+  },
   { key: 'economicCode', re: 'کد\\s*اقتصادی' },
   { key: 'nationalId', re: 'شماره\\s*ثبت\\s*/?\\s*شماره\\s*ملی|شناسه\\s*ملی|کد\\s*ملی' },
   { key: 'postalCode', re: 'کد\\s*پستی' },
@@ -148,7 +169,7 @@ const PARTY_LABELS: { key: keyof ImportedBuyer; re: string }[] = [
   { key: 'province', re: 'استان' },
   { key: 'county', re: 'شهرستان' },
   { key: 'city', re: 'شهر(?!ستان)' },
-  { key: 'address', re: 'نشانی' },
+  { key: 'address', re: 'نشانی(?:\\s*پروژه)?' },
 ];
 const PARTY_RE = new RegExp(PARTY_LABELS.map((label) => `(${label.re})`).join('|'), 'g');
 
@@ -241,6 +262,8 @@ export function splitNumberedTerms(text: string): string {
 
 type ColumnKey =
   | 'index'
+  | 'productCode'
+  | 'shipDate'
   | 'description'
   | 'quantity'
   | 'unit'
@@ -249,10 +272,13 @@ type ColumnKey =
   | 'discount'
   | 'afterDiscount'
   | 'vat'
-  | 'grand';
+  | 'grand'
+  | 'remark';
 
 function classifyHeader(compact: string): ColumnKey | null {
   if (!compact) return null;
+  if (compact.includes('کدکالا')) return 'productCode';
+  if (compact.includes('تاریخارسال')) return 'shipDate';
   if (compact.includes('شرح')) return 'description';
   if (compact.includes('ردیف')) return 'index';
   if (compact.includes('بعلاوه')) return 'grand';
@@ -260,9 +286,10 @@ function classifyHeader(compact: string): ColumnKey | null {
   if (compact.includes('تخفیف')) return 'discount';
   if (compact.includes('مالیات')) return 'vat';
   if (compact.includes('مبلغواحد')) return 'unitPrice';
-  if (compact.includes('مبلغکل')) return 'lineTotal';
+  if (compact.includes('مبلغکل') || compact.includes('جمعکل')) return 'lineTotal';
   if (compact.includes('تعداد') || compact.includes('مقدار')) return 'quantity';
   if (compact.includes('واحد')) return 'unit';
+  if (compact.includes('توضیحات')) return 'remark';
   return null;
 }
 
@@ -272,6 +299,171 @@ export function activeSheetName(wb: Workbook): string {
   const index = views[0]?.activeTab ?? 0;
   const sheet = wb.worksheets[index] ?? wb.worksheets[0];
   return sheet?.name ?? '';
+}
+
+/** نوع ردیف جانبی از روی شرح (قالب صورت حساب غیررسمی) */
+export function sideRowKind(description: string): LineKindKey {
+  const c = compactKey(description);
+  if (/^(کرایه(بار|حمل)?|حمل(بار)?)$/.test(c)) return 'FREIGHT';
+  if (c === 'باسکول' || c === 'هزینهباسکول') return 'WEIGHBRIDGE';
+  if (c === 'بارگیری' || c === 'هزینهبارگیری') return 'LOADING';
+  return 'GOODS';
+}
+
+/**
+ * تشخیص نوع سند از عنوان، نام برگه و ستون‌ها (هر برگهٔ قالب شرکت یک نوع سند است).
+ * کاربر در پیش‌نمایش می‌تواند نوع را عوض کند.
+ */
+export function detectDocType(input: {
+  title: string;
+  sheetName: string;
+  columns: Set<ColumnKey>;
+  hasSellerBlock: boolean;
+  hasSideRows: boolean;
+  hasPaymentRows: boolean;
+  contracting: boolean;
+  hasPrice: boolean;
+}): DocType {
+  const t = compactKey(input.title);
+  const sheet = compactKey(input.sheetName);
+  if (input.contracting) return 'CONTRACTING';
+  if (t.includes('درخواست') || sheet.includes('درخواست')) return 'GOODS_REQUEST';
+  if (t.includes('تحویل') || sheet.includes('تحویل')) return 'DELIVERY';
+  if (input.columns.has('shipDate')) return 'MULTI_STAGE';
+  if (input.columns.has('productCode') || sheet.includes('فاکتورفروشرسمی')) return 'INVOICE';
+  if (!input.hasPrice) return 'DELIVERY';
+  if (t.includes('صورتوضعیت') || (input.hasPaymentRows && !t.includes('فروش'))) return 'STATEMENT';
+  if (input.hasPaymentRows) return 'MULTI_STAGE';
+  if (t.includes('صورتحساب') || input.hasSideRows) return 'INFORMAL_INVOICE';
+  if (input.hasSellerBlock) return /پیش/.test(input.title) ? 'PROFORMA' : 'INVOICE';
+  if (!input.columns.has('discount') && input.columns.has('vat')) return 'SERVICES';
+  return 'PROFORMA_SIMPLE';
+}
+
+const FOOTER_KEYS = [
+  'شرایط و نحوه فروش',
+  'جمع کل',
+  'جمع طول',
+  'توضیحات',
+  'ارزش افزوده',
+  'واریزی',
+  'مانده',
+  'درخواست کننده',
+  'تحویل گیرنده',
+  'تحویل گیرنه',
+  'واحد مالی',
+  'مهر و امضاء',
+  'لطفا مبلغ',
+  'لطفاً مبلغ',
+].map(compactKey);
+
+function isFooterText(text: string): boolean {
+  const c = compactKey(text);
+  return Boolean(c) && FOOTER_KEYS.some((key) => c === key || c.startsWith(key));
+}
+
+// ------------------------------------------------------------------ contracting
+
+function parseContracting(ws: Worksheet, headerRow: number): ContractingInput {
+  const cols = new Map<string, number>();
+  for (const cell of masterCells(ws, headerRow)) {
+    const c = compactKey(cell.text);
+    const key = c.includes('نوعمتریال')
+      ? 'material'
+      : c.includes('دوبل')
+        ? 'double'
+        : c.includes('ارتفاع')
+          ? 'height'
+          : c.includes('تعدادکل')
+            ? 'count'
+            : c.includes('وزنهرشاخه') || c.includes('وزنهرشاحه')
+              ? 'weightPerBranch'
+              : c.includes('متراژشاخه')
+                ? 'branchLength'
+                : c.includes('وزنیکمتر')
+                  ? 'weightPerMeter'
+                  : c.includes('وزنواحد')
+                    ? 'unitWeight'
+                    : c.includes('وزنکل')
+                      ? 'totalWeight'
+                      : c.includes('شرح')
+                        ? 'description'
+                        : c.includes('ردیف')
+                          ? 'index'
+                          : c === 'طول'
+                            ? 'length'
+                            : null;
+    if (key && !cols.has(key)) cols.set(key, cell.col);
+  }
+  const at = (r: number, key: string) => (cols.has(key) ? ws.getCell(r, cols.get(key)!).value : undefined);
+  const sections: ContractingInput['sections'] = [];
+  let current: ContractingInput['sections'][number] | null = null;
+  let servicePricePerKg = 0;
+  let paintPricePerMeter = 0;
+  const lastCol = Math.max(...cols.values());
+  for (let r = headerRow + 1; r <= ws.rowCount; r += 1) {
+    const cells = masterCells(ws, r);
+    if (cells.length === 0) continue;
+    const joined = cells.map((c) => c.text).join(' ');
+    const c = compactKey(joined);
+    if (c.includes('مهروامضا')) break;
+    const lastNumber = () => {
+      for (let col = lastCol; col >= 1; col -= 1) {
+        const n = cellNumber(ws.getCell(r, col).value);
+        if (n !== null) return n;
+      }
+      return 0;
+    };
+    if (c.includes('قیمتهرکیلو')) {
+      servicePricePerKg = lastNumber();
+      continue;
+    }
+    if (c.includes('قیمتهرمتر')) {
+      paintPricePerMeter = lastNumber();
+      continue;
+    }
+    if (c.includes('وزنآهنآلات') || c.includes('جمعطول') || c.includes('وزنکل') || c.includes('مبلغ')) {
+      if (c.includes('وزنآهنآلات') && !c.includes('جمعطول')) current = null;
+      continue;
+    }
+    const index = cellNumber(at(r, 'index'));
+    const description = normalizeFa(cellText(at(r, 'description')));
+    if (index === null && cells.length <= 2 && joined.length > 0) {
+      current = { title: normalizeFa(joined), rows: [] };
+      sections.push(current);
+      continue;
+    }
+    if (!description) continue;
+    if (!current) {
+      current = { title: '', rows: [] };
+      sections.push(current);
+    }
+    const num = (key: string) => {
+      const raw = at(r, key);
+      const text = normalizeNumberString(normalizeFa(cellText(raw))).replace(/\s+/g, '');
+      const n = cellNumber(raw) ?? (text && /^-?\d*\.?\d+$/.test(text) ? Number(text) : null);
+      return n === null || !Number.isFinite(n) ? undefined : n;
+    };
+    const row: ContractingRowInput = {
+      description,
+      material: normalizeFa(cellText(at(r, 'material'))),
+      double: compactKey(cellText(at(r, 'double'))).startsWith('دوبل'),
+      height: num('height'),
+      count: num('count'),
+      weightPerMeter: num('weightPerMeter'),
+      branchLength: num('branchLength'),
+    };
+    const length = num('length');
+    if (length !== undefined && !(row.height && row.count)) row.lengthOverride = length;
+    const weight = num('totalWeight');
+    if (weight !== undefined && !(row.count && row.height)) row.weightOverride = weight;
+    current.rows.push(row);
+  }
+  return {
+    sections: sections.filter((section) => section.rows.length > 0),
+    servicePricePerKg,
+    paintPricePerMeter,
+  };
 }
 
 // ------------------------------------------------------------------- parser
@@ -284,12 +476,94 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
   if (!ws) throw new ExcelImportError('برگهٔ انتخاب‌شده پیدا نشد.');
 
   const warnings: string[] = [];
+
+  // عنوان سند (سه ردیف اول)
+  let title = '';
+  for (let r = 1; r <= 3 && !title; r += 1) {
+    const cell = masterCells(ws, r).find(
+      (c) => /فاکتور|صورت\s*حساب|صورتحساب|صورت\s*وضعیت|فرم/.test(c.text) && c.text.length < 90,
+    );
+    if (cell) title = cell.text;
+  }
+
+  // جدول وزنی صورت وضعیت پیمانکاری
+  const contractingHeader = findRow(ws, (c) => c.includes('وزنکل') && !c.includes('آهن'), 1, 40);
+  const isContracting =
+    contractingHeader > 0 &&
+    masterCells(ws, contractingHeader).some((cell) => compactKey(cell.text).includes('نوعمتریال'));
+
   const headerKey = compactKey('شرح کالا یا خدمات');
-  const headerRow = findRow(ws, (c) => c.includes(headerKey));
+  const requestKey = compactKey('شرح درخواست');
+  const headerRow = isContracting
+    ? contractingHeader
+    : findRow(ws, (c) => c.includes(headerKey) || c.includes(requestKey));
   if (headerRow < 0) {
     throw new ExcelImportError(
-      `در برگهٔ «${chosen}» ستون «شرح کالا یا خدمات» پیدا نشد؛ این برگه در قالب پیش فاکتور رسمی نیست.`,
+      `در برگهٔ «${chosen}» ستون «شرح کالا یا خدمات» پیدا نشد؛ این برگه در قالب اسناد شرکت نیست.`,
     );
+  }
+
+  const hasSellerBlock = findRow(ws, (c) => c.includes(compactKey('مشخصات فروشنده')), 1, headerRow) > 0;
+  let number = valueAfterLabel(ws, /شماره\s*سریال|^شماره(?!\s*(تلفن|ثبت|اقتصادی|شبا))/, headerRow);
+  let dateRaw = valueAfterLabel(ws, /^تاری?خ/, headerRow);
+  // برگه‌هایی که شماره و تاریخ را بدون برچسب در گوشهٔ سربرگ دارند
+  for (let r = 1; r <= 3 && (!number || !dateRaw); r += 1) {
+    for (const cell of masterCells(ws, r)) {
+      const text = normalizeNumberString(cell.text).trim();
+      if (!dateRaw && /^1[34]\d\d[/.-]\d{1,2}[/.-]\d{1,2}$/.test(text)) dateRaw = text;
+      else if (!number && /^[A-Za-z0-9-]{0,8}\d{2,}$/.test(text) && /[A-Za-z]/.test(text)) number = text;
+    }
+  }
+  const dateText = normalizeNumberString(dateRaw).replace(/[-.]/g, '/').replace(/\s+/g, '');
+
+  // مشخصات خریدار (بین «مشخصات خریدار/پروژه» و «مشخصات کالا یا خدمات»)
+  const buyerRow = findRow(
+    ws,
+    (c) => c.includes(compactKey('مشخصات خریدار')) || c.includes(compactKey('مشخصات پروژه')),
+    1,
+    headerRow,
+  );
+  const goodsRow = findRow(ws, (c) => c.includes(compactKey('مشخصات کالا')), 1, headerRow);
+  let buyer: ImportedBuyer;
+  if (buyerRow > 0) {
+    buyer = parseParty(ws, buyerRow + 1, (goodsRow > buyerRow ? goodsRow : headerRow) - 1);
+    // قالب‌های ساده: «آقای/خانم/شرکت:» و «نشانی پروژه :»
+    if (!buyer.name) {
+      buyer.name = valueAfterLabel(ws, /آقا[ی]?\s*\/\s*خانم\s*\/\s*شرکت\s*:?\s*:?/, headerRow);
+    }
+  } else {
+    // فرم‌ها: سطر طرف حساب (بدون نوار عنوان) بین سربرگ و جدول
+    buyer = parseParty(ws, 3, headerRow - 1);
+  }
+
+  if (isContracting) {
+    const contracting = parseContracting(ws, headerRow);
+    const totalRows = contracting.sections.reduce((acc, s) => acc + s.rows.length, 0);
+    if (totalRows === 0) warnings.push('هیچ ردیفی در جدول صورت وضعیت پیدا نشد.');
+    const result = computeContracting(contracting);
+    return {
+      sheetNames,
+      sheetName: chosen,
+      title,
+      docType: 'CONTRACTING',
+      number,
+      dateText,
+      buyer,
+      rows: [],
+      includeVat: false,
+      vatRate: 0,
+      payments: [],
+      contracting,
+      terms: '',
+      excelTotal: null,
+      computedTotal: result.finalAmount,
+      computedSubtotal: result.finalAmount,
+      computedVat: 0,
+      computedPaid: 0,
+      computedRemaining: result.finalAmount,
+      totalMismatch: false,
+      warnings,
+    };
   }
 
   // ستون‌ها از روی ردیف عنوان
@@ -298,36 +572,32 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
     const key = classifyHeader(compactKey(cell.text));
     if (key && !columns.has(key)) columns.set(key, cell.col);
   }
-  for (const required of ['description', 'quantity', 'unitPrice'] as ColumnKey[]) {
+  for (const required of ['description', 'quantity'] as ColumnKey[]) {
     if (!columns.has(required)) {
-      throw new ExcelImportError('ستون‌های «تعداد» و «مبلغ واحد» در ردیف عنوان جدول پیدا نشد.');
+      throw new ExcelImportError('ستون «تعداد/مقدار» در ردیف عنوان جدول پیدا نشد.');
     }
   }
+  const hasPrice = columns.has('unitPrice');
 
   const at = (r: number, key: ColumnKey): CellValue | undefined => {
     const col = columns.get(key);
     return col ? ws.getCell(r, col).value : undefined;
   };
 
-  // ردیف‌های کالا تا «شرایط و نحوه فروش» / «جمع کل»
+  // ردیف‌ها تا ردیف‌های پایانی (جمع کل، شرایط فروش، واریزی، امضاها...)
   const rows: ImportedRow[] = [];
   let totalsRow = -1;
-  const stopKeys = [compactKey('شرایط و نحوه فروش'), compactKey('جمع کل'), compactKey('توضیحات')];
   for (let r = headerRow + 1; r <= ws.rowCount; r += 1) {
     const cells = masterCells(ws, r);
-    const isStop = cells.some((cell) => {
-      const c = compactKey(cell.text);
-      return stopKeys.some((key) => c === key || c.startsWith(key));
-    });
-    if (isStop) {
+    if (cells.some((cell) => isFooterText(cell.text))) {
       totalsRow = r;
       break;
     }
     const description = normalizeFa(cellText(at(r, 'description')));
     const quantity = cellNumber(at(r, 'quantity'));
-    const unitPrice = cellNumber(at(r, 'unitPrice'));
-    if (!description && quantity === null && unitPrice === null) continue;
-    if (!description) {
+    const unitPrice = hasPrice ? cellNumber(at(r, 'unitPrice')) : null;
+    if ((!description || description === '0') && !quantity && !unitPrice) continue;
+    if (!description || description === '0') {
       warnings.push(`ردیف ${r} اکسل شرح ندارد و وارد نشد.`);
       continue;
     }
@@ -335,14 +605,18 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
       warnings.push(`ردیف «${description}» مقدار معتبر ندارد و وارد نشد.`);
       continue;
     }
+    const lineKind = hasPrice ? sideRowKind(description) : 'GOODS';
     const unitLabel = normalizeFa(cellText(at(r, 'unit')));
-    const unit = mapUnit(unitLabel);
+    let unit = mapUnit(unitLabel);
     if (!unit) {
-      warnings.push(
-        unitLabel
-          ? `واحد «${unitLabel}» در ردیف «${description}» شناخته نشد؛ «کیلوگرم» در نظر گرفته شد.`
-          : `ردیف «${description}» واحد ندارد؛ «کیلوگرم» در نظر گرفته شد.`,
-      );
+      if (lineKind === 'FREIGHT' || lineKind === 'WEIGHBRIDGE') unit = 'SERVICE';
+      else if (lineKind === 'LOADING') unit = 'KILOGRAM';
+      else
+        warnings.push(
+          unitLabel
+            ? `واحد «${unitLabel}» در ردیف «${description}» شناخته نشد؛ «کیلوگرم» در نظر گرفته شد.`
+            : `ردیف «${description}» واحد ندارد؛ «کیلوگرم» در نظر گرفته شد.`,
+        );
     }
     rows.push({
       description,
@@ -351,14 +625,69 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
       unitLabel,
       unitPrice: unitPrice ?? 0,
       lineDiscount: Math.max(0, cellNumber(at(r, 'discount')) ?? 0),
+      lineKind,
+      productCode: normalizeFa(cellText(at(r, 'productCode'))),
+      shipDate: normalizeNumberString(normalizeFa(cellText(at(r, 'shipDate')))).replace(/\s+/g, ''),
+      remark: normalizeFa(cellText(at(r, 'remark'))),
     });
   }
   if (rows.length === 0) warnings.push('هیچ ردیف کالایی در جدول پیدا نشد.');
 
-  // نرخ مالیات از ستون مالیات (اگر مقدار دارد)
+  // ردیف‌های پایانی: جمع کل، ارزش افزوده، واریزی (یا جدول واریزی‌ها)، مانده
+  const footerValue = (label: string): number | null => {
+    const key = compactKey(label);
+    for (let r = totalsRow > 0 ? totalsRow : headerRow + 1; r <= ws.rowCount; r += 1) {
+      const cells = masterCells(ws, r);
+      const first = cells[0];
+      if (!first || !compactKey(first.text).startsWith(key)) continue;
+      // اولین عدد پس از برچسب (خانه‌های بعدی ممکن است جمع کمکی مثل N34+N35 داشته باشند)
+      for (let k = 1; k < cells.length; k += 1) {
+        const n = cellNumber(cells[k].value);
+        if (n !== null) return n;
+      }
+      return 0;
+    }
+    return null;
+  };
+
+  const payments: ImportedPayment[] = [];
+  const paymentsTitle = findRow(ws, (c) => c === compactKey('واریزی‌ها'), headerRow + 1);
+  if (paymentsTitle > 0) {
+    for (let r = paymentsTitle + 2; r <= ws.rowCount; r += 1) {
+      const cells = masterCells(ws, r);
+      if (cells.length < 3) break;
+      const amount = cellNumber(cells[2].value);
+      if (amount === null || amount <= 0) break;
+      payments.push({
+        date: normalizeNumberString(cells[1].text).replace(/\s+/g, ''),
+        amount,
+        note: cells[3]?.text ?? '',
+      });
+    }
+  } else {
+    const paid = footerValue('واریزی');
+    if (paid && paid > 0) payments.push({ date: '', amount: paid, note: 'واریزی (از اکسل)' });
+  }
+  const hasPaymentRows = footerValue('واریزی') !== null || footerValue('مانده') !== null;
+  const hasSideRows = rows.some((row) => row.lineKind !== 'GOODS');
+
+  const docType = detectDocType({
+    title,
+    sheetName: chosen,
+    columns: new Set(columns.keys()),
+    hasSellerBlock,
+    hasSideRows,
+    hasPaymentRows,
+    contracting: false,
+    hasPrice,
+  });
+  const spec = docSpec(docType);
+  if (!spec.sideRows) for (const row of rows) row.lineKind = 'GOODS';
+
+  // نرخ مالیات: ردیفی از ستون مالیات، یا یک‌جا از ردیف «ارزش افزوده»
   let includeVat = false;
   let vatRate = 10;
-  if (columns.has('vat')) {
+  if (spec.vatMode === 'line' && columns.has('vat')) {
     for (let r = headerRow + 1; r < (totalsRow > 0 ? totalsRow : ws.rowCount + 1); r += 1) {
       const vat = cellNumber(at(r, 'vat'));
       const lineTotal = cellNumber(at(r, 'lineTotal'));
@@ -371,10 +700,11 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
       }
     }
   }
+  const docVat = spec.vatMode === 'document' ? footerValue('ارزش افزوده') : null;
 
   // جمع خود اکسل از ردیف جمع کل
   let excelTotal: number | null = null;
-  if (totalsRow > 0) {
+  if (totalsRow > 0 && !spec.payments) {
     const grand = cellNumber(at(totalsRow, 'grand'));
     if (grand !== null) excelTotal = grand;
     else {
@@ -382,31 +712,9 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
       const vat = cellNumber(at(totalsRow, 'vat'));
       if (total !== null) excelTotal = total + (vat ?? 0);
     }
+  } else if (spec.payments) {
+    excelTotal = footerValue('جمع کل');
   }
-
-  // مشخصات خریدار (بین «مشخصات خریدار» و «مشخصات کالا یا خدمات»)
-  const buyerRow = findRow(ws, (c) => c.includes(compactKey('مشخصات خریدار')), 1, headerRow);
-  const goodsRow = findRow(ws, (c) => c.includes(compactKey('مشخصات کالا')), 1, headerRow);
-  let buyer: ImportedBuyer;
-  if (buyerRow > 0) {
-    buyer = parseParty(ws, buyerRow + 1, (goodsRow > buyerRow ? goodsRow : headerRow) - 1);
-  } else {
-    warnings.push('بلوک «مشخصات خریدار» پیدا نشد.');
-    buyer = parseParty(ws, 1, 0);
-  }
-  if (!buyer.name) warnings.push('نام خریدار در فایل پیدا نشد؛ پیش از ایجاد سند آن را وارد کنید.');
-
-  const number = valueAfterLabel(ws, /شماره\s*سریال/, headerRow);
-  const dateRaw = valueAfterLabel(ws, /^تاریخ/, headerRow);
-  const dateText = normalizeNumberString(dateRaw).replace(/[-.]/g, '/');
-
-  // عنوان سند
-  let title = '';
-  for (let r = 1; r <= Math.min(headerRow, 3) && !title; r += 1) {
-    const cell = masterCells(ws, r).find((c) => /فاکتور/.test(c.text) && c.text.length < 30);
-    if (cell) title = cell.text;
-  }
-  const docType: DocType = /پیش/.test(title) || !title ? 'PROFORMA' : 'INVOICE';
 
   // متن توضیحات (شرایط)
   let terms = '';
@@ -415,19 +723,22 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
     if (cell) terms = splitNumberedTerms(cell.text);
   }
 
-  const totals = computeTotals({
-    items: rows.map((row) => ({
-      quantity: row.quantity,
-      unitPrice: row.unitPrice,
-      lineDiscount: row.lineDiscount,
-    })),
-    includeVat,
-    vatRate,
-    transportCost: 0,
-    discountAmount: 0,
+  const base = calcDocument({
+    items: rows.map((row) => ({ quantity: row.quantity, unitPrice: row.unitPrice, lineDiscount: spec.hasDiscount ? row.lineDiscount : 0 })),
+    vat: { mode: spec.vatMode, include: false, rate: 0 },
   });
-  const computedTotal = Number(totals.grandTotal.toString());
-  const totalMismatch = excelTotal !== null && Math.abs(excelTotal - computedTotal) >= 1;
+  if (docVat && docVat > 0 && base.netSubtotal > 0) {
+    includeVat = true;
+    vatRate = Math.round((docVat / base.netSubtotal) * 10000) / 100;
+  }
+  const totals = calcDocument({
+    items: rows.map((row) => ({ quantity: row.quantity, unitPrice: row.unitPrice, lineDiscount: spec.hasDiscount ? row.lineDiscount : 0 })),
+    vat: { mode: spec.vatMode, include: includeVat, rate: vatRate },
+    payments: spec.payments ? payments : [],
+  });
+  const computedTotal = totals.grandTotal;
+  const compareTo = spec.payments ? totals.netSubtotal : computedTotal;
+  const totalMismatch = excelTotal !== null && Math.abs(excelTotal - compareTo) >= 1;
 
   return {
     sheetNames,
@@ -440,11 +751,15 @@ export function parseOfficialWorkbook(wb: Workbook, sheetName?: string): ExcelIm
     rows,
     includeVat,
     vatRate,
+    payments: spec.payments ? payments : [],
+    contracting: null,
     terms,
     excelTotal,
     computedTotal,
-    computedSubtotal: Number(totals.itemsSubtotal.toString()),
-    computedVat: Number(totals.vatAmount.toString()),
+    computedSubtotal: totals.itemsSubtotal,
+    computedVat: totals.vatAmount,
+    computedPaid: totals.paidAmount,
+    computedRemaining: totals.remainingAmount,
     totalMismatch,
     warnings,
   };
