@@ -29,7 +29,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="fa"
       dir="rtl"
       className={`${vazirmatn.variable} ${vazirmatn.className}`}
+      suppressHydrationWarning
     >
+      <head>
+        {/* پوستهٔ روشن/تیره پیش از رسم صفحه اعمال می‌شود تا صفحه چشمک نزند. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=localStorage.getItem('pishfactor-theme')||'system';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}`,
+          }}
+        />
+      </head>
       <body className="min-h-screen bg-surface text-ink-900 antialiased">{children}</body>
     </html>
   );

@@ -29,59 +29,108 @@ export function roundQty(value: Prisma.Decimal): Prisma.Decimal {
   return value.toDecimalPlaces(3, Prisma.Decimal.ROUND_HALF_UP);
 }
 
+export interface TotalsLineInput {
+  quantity: DecimalInput;
+  unitPrice: DecimalInput;
+  /** مبلغ تخفیف ردیف (اختیاری) */
+  lineDiscount?: DecimalInput;
+}
+
 export interface TotalsInput {
-  items: { quantity: DecimalInput; unitPrice: DecimalInput }[];
+  items: TotalsLineInput[];
   includeVat: boolean;
   vatRate: DecimalInput;
   transportCost: DecimalInput;
   discountAmount: DecimalInput;
 }
 
+export interface LineTotals {
+  /** مبلغ کل = مقدار × مبلغ واحد */
+  lineTotal: Prisma.Decimal;
+  /** مبلغ تخفیف (حداکثر برابر مبلغ کل) */
+  lineDiscount: Prisma.Decimal;
+  /** مبلغ کل پس از تخفیف */
+  afterDiscount: Prisma.Decimal;
+  /** جمع مالیات و عوارض */
+  lineVat: Prisma.Decimal;
+  /** جمع مبلغ کل بعلاوه مالیات و عوارض */
+  lineGrandTotal: Prisma.Decimal;
+}
+
 export interface TotalsResult {
+  lines: LineTotals[];
+  /** جمع «مبلغ کل» همهٔ ردیف‌ها */
   itemsSubtotal: Prisma.Decimal;
+  /** جمع تخفیف‌های ردیفی */
+  itemsDiscount: Prisma.Decimal;
+  /** جمع «مبلغ کل پس از تخفیف» */
+  netSubtotal: Prisma.Decimal;
   transportCost: Prisma.Decimal;
+  /** تخفیف کلی سند (قدیمی؛ پیش‌فرض صفر) */
   discountAmount: Prisma.Decimal;
   vatRate: Prisma.Decimal;
+  /** جمع مالیات و عوارض همهٔ ردیف‌ها */
   vatAmount: Prisma.Decimal;
   grandTotal: Prisma.Decimal;
   itemCount: number;
 }
 
+/** محاسبهٔ یک ردیف مطابق ستون‌های پیش‌فاکتور رسمی. */
+export function computeLine(
+  item: TotalsLineInput,
+  includeVat: boolean,
+  vatRate: DecimalInput,
+): LineTotals {
+  const lineTotal = roundMoney(dec(item.quantity).mul(dec(item.unitPrice)));
+  const rawDiscount = roundMoney(Prisma.Decimal.max(0, dec(item.lineDiscount)));
+  const lineDiscount = Prisma.Decimal.min(rawDiscount, Prisma.Decimal.max(0, lineTotal));
+  const afterDiscount = lineTotal.sub(lineDiscount);
+  const lineVat = includeVat
+    ? roundMoney(Prisma.Decimal.max(0, afterDiscount).mul(dec(vatRate).toDecimalPlaces(2)).div(100))
+    : new Prisma.Decimal(0);
+  return {
+    lineTotal,
+    lineDiscount,
+    afterDiscount,
+    lineVat,
+    lineGrandTotal: afterDiscount.add(lineVat),
+  };
+}
+
 /**
- * فرمول مصوب محاسبات مالی:
- *   مبلغ ردیف  = مقدار × قیمت واحد
- *   جمع کالاها = مجموع مبالغ ردیف‌ها
- *   مبلغ نهایی = جمع کالاها + هزینه حمل + مالیات − تخفیف
+ * فرمول مصوب محاسبات مالی (مطابق برگهٔ «پیش فاکتور رسمی»):
+ *   مبلغ کل ردیف          = مقدار × مبلغ واحد
+ *   پس از تخفیف           = مبلغ کل − مبلغ تخفیف ردیف
+ *   مالیات و عوارض ردیف   = گرد(پس از تخفیف × نرخ ÷ ۱۰۰)   (فقط وقتی مالیات اعمال شود)
+ *   جمع کل ردیف           = پس از تخفیف + مالیات
+ *   جمع کل سند            = مجموع «جمع کل» همهٔ ردیف‌ها (همیشه همهٔ ردیف‌ها)
+ *                           + هزینه حمل − تخفیف کلی (هر دو پیش‌فرض صفر و خارج از فرم رسمی)
  */
 export function computeTotals(input: TotalsInput): TotalsResult {
-  let itemsSubtotal = new Prisma.Decimal(0);
-
-  for (const item of input.items) {
-    const quantity = dec(item.quantity);
-    const unitPrice = dec(item.unitPrice);
-    itemsSubtotal = itemsSubtotal.add(roundMoney(quantity.mul(unitPrice)));
-  }
-
-  itemsSubtotal = roundMoney(itemsSubtotal);
-
-  const transportCost = roundMoney(dec(input.transportCost));
-  const discountAmount = roundMoney(dec(input.discountAmount));
   const vatRate = dec(input.vatRate).toDecimalPlaces(2);
+  const lines = input.items.map((item) => computeLine(item, input.includeVat, vatRate));
 
-  const taxableBase = Prisma.Decimal.max(0, itemsSubtotal.sub(discountAmount));
-  const vatAmount = input.includeVat
-    ? roundMoney(taxableBase.mul(vatRate).div(100))
-    : new Prisma.Decimal(0);
+  const sum = (pick: (line: LineTotals) => Prisma.Decimal) =>
+    lines.reduce((acc, line) => acc.add(pick(line)), new Prisma.Decimal(0));
+
+  const itemsSubtotal = sum((line) => line.lineTotal);
+  const itemsDiscount = sum((line) => line.lineDiscount);
+  const netSubtotal = sum((line) => line.afterDiscount);
+  const vatAmount = sum((line) => line.lineVat);
+  const linesGrand = sum((line) => line.lineGrandTotal);
+
+  const transportCost = roundMoney(Prisma.Decimal.max(0, dec(input.transportCost)));
+  const discountAmount = roundMoney(Prisma.Decimal.max(0, dec(input.discountAmount)));
 
   const grandTotal = roundMoney(
-    Prisma.Decimal.max(
-      0,
-      itemsSubtotal.add(transportCost).add(vatAmount).sub(discountAmount),
-    ),
+    Prisma.Decimal.max(0, linesGrand.add(transportCost).sub(discountAmount)),
   );
 
   return {
+    lines,
     itemsSubtotal,
+    itemsDiscount,
+    netSubtotal,
     transportCost,
     discountAmount,
     vatRate,

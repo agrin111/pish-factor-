@@ -232,7 +232,7 @@ export default async function DashboardPage() {
             <span className="muted text-[11px]">مبالغ پیش‌فاکتورهای غیرلغوشده</span>
           </div>
           {hasChartData ? (
-          <div className="mt-4 flex h-44 items-end gap-2">
+          <div className="mt-4 flex h-44 items-stretch gap-2">
             {monthly.map((month) => {
               const height = Math.max(4, Math.round((month.sum / maxSum) * 100));
               return (

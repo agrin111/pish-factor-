@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useActionState, useEffect, useState } from 'react';
-import { Copy, Download, Eye, Pencil, Share2, Trash2 } from 'lucide-react';
+import { Copy, Download, Eye, ListChecks, Pencil, Share2, Trash2 } from 'lucide-react';
+import { MoreMenu } from '@/components/ui/more-menu';
 import {
   changeQuotationStatusAction,
   deleteQuotationAction,
@@ -25,6 +26,8 @@ interface Props {
   status: QuotationStatus;
   canEdit: boolean;
   canDelete: boolean;
+  /** list: ردیف جدول (مشاهده، ویرایش و منوی بیشتر) · detail: فقط منوی بیشتر کنار دکمه‌های اصلی صفحه */
+  variant?: 'list' | 'detail';
 }
 
 export function InvoiceActions({
@@ -35,6 +38,7 @@ export function InvoiceActions({
   status,
   canEdit,
   canDelete,
+  variant = 'list',
 }: Props) {
   const router = useRouter();
   const [statusOpen, setStatusOpen] = useState(false);
@@ -72,84 +76,88 @@ export function InvoiceActions({
     if (duplicateState.ok) router.refresh();
   }, [duplicateState, router]);
 
+  const downloadPdf = async () => {
+    setPdfError('');
+    setDownloadingPdf(true);
+    try {
+      const res = await downloadInvoicePdf(id, documentNumber ?? id, 'A4', {
+        customerName,
+        issueDate,
+      });
+      if (!res.ok && !res.canceled && res.error) {
+        setPdfError(res.error);
+      }
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const compact = variant === 'detail';
+
   return (
     <div className="row-actions">
-      <Link href={`/invoices/${id}`} className="btn btn-secondary btn-sm" title="مشاهده سند">
-        <Eye className="h-3.5 w-3.5" />
-      </Link>
-
-      <button
-        type="button"
-        onClick={async () => {
-          setPdfError('');
-          setDownloadingPdf(true);
-          try {
-            const res = await downloadInvoicePdf(id, documentNumber ?? id, 'A4', {
-              customerName,
-              issueDate,
-            });
-            if (!res.ok && !res.canceled && res.error) {
-              setPdfError(res.error);
-            }
-          } finally {
-            setDownloadingPdf(false);
-          }
-        }}
-        disabled={downloadingPdf}
-        className="btn btn-secondary btn-sm"
-        title="ذخیره PDF"
-      >
-        <Download className="h-3.5 w-3.5" />
-      </button>
-
-      <button
-        type="button"
-        onClick={() => setShareOpen(true)}
-        className="btn btn-secondary btn-sm"
-        title="اشتراک‌گذاری در واتساپ، تلگرام، بله یا ایمیل"
-      >
-        <Share2 className="h-3.5 w-3.5" />
-      </button>
-
-      {canEdit && (
-        <Link href={`/invoices/${id}/edit`} className="btn btn-secondary btn-sm" title="ویرایش">
-          <Pencil className="h-3.5 w-3.5" />
+      {!compact && (
+        <Link href={`/invoices/${id}`} className="btn btn-ghost btn-sm btn-icon" title="مشاهده سند" aria-label="مشاهده سند">
+          <Eye className="h-4 w-4" />
         </Link>
       )}
 
-      <form action={duplicateAction}>
-        <input type="hidden" name="id" value={id} />
-        <SubmitButton className="btn btn-ghost btn-sm" pendingLabel="...">
-          <Copy className="h-3.5 w-3.5" />
-          کپی
-        </SubmitButton>
-      </form>
+      {!compact && canEdit && (
+        <Link href={`/invoices/${id}/edit`} className="btn btn-ghost btn-sm btn-icon" title="ویرایش" aria-label="ویرایش">
+          <Pencil className="h-4 w-4" />
+        </Link>
+      )}
 
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={() => {
-          setDismissedStatus(statusState);
-          setStatusOpen(true);
-        }}
-        title="تغییر وضعیت"
-      >
-        وضعیت
-      </button>
-
-      {canDelete && (
+      <MoreMenu label={compact ? 'گزینه‌های بیشتر' : 'بیشتر'} showLabel={compact}>
+        {!compact && (
+          <>
+            <button type="button" role="menuitem" className="menu-item" onClick={() => void downloadPdf()} disabled={downloadingPdf}>
+              <Download />
+              ذخیره PDF
+            </button>
+            <button type="button" role="menuitem" className="menu-item" onClick={() => setShareOpen(true)}>
+              <Share2 />
+              ارسال / اشتراک‌گذاری
+            </button>
+          </>
+        )}
+        <form action={duplicateAction}>
+          <input type="hidden" name="id" value={id} />
+          <button type="submit" role="menuitem" className="menu-item">
+            <Copy />
+            کپی به سند جدید
+          </button>
+        </form>
         <button
           type="button"
-          className="btn btn-danger btn-sm"
+          role="menuitem"
+          className="menu-item"
           onClick={() => {
-            setDismissedDelete(deleteState);
-            setDeleteOpen(true);
+            setDismissedStatus(statusState);
+            setStatusOpen(true);
           }}
-          title="حذف"
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          <ListChecks />
+          تغییر وضعیت
         </button>
-      )}
+        {canDelete && (
+          <>
+            <div className="menu-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item menu-item-danger"
+              onClick={() => {
+                setDismissedDelete(deleteState);
+                setDeleteOpen(true);
+              }}
+            >
+              <Trash2 />
+              حذف
+            </button>
+          </>
+        )}
+      </MoreMenu>
 
       {duplicateState.message && !duplicateState.ok && (
         <span className="text-[10px] text-danger">{duplicateState.message}</span>

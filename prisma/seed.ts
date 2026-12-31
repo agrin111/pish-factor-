@@ -2,20 +2,14 @@
  * ایجاد داده‌های اولیه:
  *   - تنظیمات پیش‌فرض شرکت (بر اساس پیش‌فاکتور واقعی)
  *   - حساب کاربری سیستمی (بدون رمز عبور)
- *   - دسته‌بندی‌های پایه و کاتالوگ کالای واقعی
+ *   - شمارندهٔ شمارهٔ سریال (00g166)
  *
  * داده‌های نمایشی فقط با متغیر محیطی SEED_DEMO=1 ساخته می‌شوند:
  *   SEED_DEMO=1 npm run db:seed
  */
 import { PrismaClient } from '@prisma/client';
-import {
-  MARKET_CATEGORIES,
-  MARKET_PRICE_NOTE,
-  MARKET_PRODUCTS,
-  REAL_COMPANY_PROFILE,
-  REAL_INVOICE_PRODUCTS,
-  catalogCategoryForProductName,
-} from '../lib/catalog-seed';
+import { REAL_COMPANY_PROFILE } from '../lib/company-defaults';
+import { sequenceKey } from '../lib/numbering-format';
 
 const prisma = new PrismaClient();
 
@@ -49,80 +43,24 @@ async function main() {
     console.log(`• کاربر «${username}» از قبل وجود دارد.`);
   }
 
-  // دسته‌های کاتالوگ پیش از کالاها ساخته می‌شوند تا کالاها به دستهٔ درست خود
-  // وصل شوند (نه به دسته‌های قدیمی «مصالح ساختمانی» و «آهن آلات ساختمانی»).
-  for (const category of MARKET_CATEGORIES) {
-    await prisma.productCategory.upsert({
-      where: { name: category.name },
-      create: category,
-      update: {},
-    });
-  }
-  console.log(`✓ ${MARKET_CATEGORIES.length} دسته‌بندی کالا آماده است.`);
+  // کاتالوگ آماده کالا درج نمی‌شود: کالاها هنگام صدور سند تایپ و خودکار در «حافظهٔ کالا» ذخیره می‌شوند.
 
-  const marketCategories = await prisma.productCategory.findMany({
-    where: { name: { in: MARKET_CATEGORIES.map((category) => category.name) } },
-    select: { id: true, name: true },
+  // شمارهٔ سریال: اولین سند جدید 00g166
+  const key = sequenceKey(REAL_COMPANY_PROFILE.numberPrefix);
+  await prisma.numberSequence.upsert({
+    where: { key },
+    create: { key, value: REAL_COMPANY_PROFILE.numberStart - 1 },
+    update: {},
   });
-  const categoryIdByName = new Map(marketCategories.map((category) => [category.name, category.id]));
-
-  for (const product of REAL_INVOICE_PRODUCTS) {
-    await prisma.product.upsert({
-      where: { sku: product.sku },
-      create: {
-        sku: product.sku,
-        name: product.name,
-        categoryId: categoryIdByName.get(catalogCategoryForProductName(product.name)) ?? null,
-        specs: product.specs ?? null,
-        size: product.size ?? null,
-        length: product.length ?? null,
-        unit: product.unit,
-        weightPerUnitKg: 0,
-        unitPrice: product.unitPrice,
-        description: null,
-      },
-      update: {},
-    });
-  }
-  console.log(`✓ ${REAL_INVOICE_PRODUCTS.length} قلم کالای کاتالوگ آماده است.`);
-
-  // کاتالوگ کامل بازار: کالاهای روز در همان فیلدهای استاندارد کالا
-  const CHUNK_SIZE = 100;
-  for (let index = 0; index < MARKET_PRODUCTS.length; index += CHUNK_SIZE) {
-    const chunk = MARKET_PRODUCTS.slice(index, index + CHUNK_SIZE);
-    await prisma.$transaction(
-      chunk.map((product) => {
-        const data = {
-          name: product.name,
-          categoryId: categoryIdByName.get(product.category) ?? null,
-          specs: product.sub,
-          unit: product.unit,
-          weightPerUnitKg: 0,
-          unitPrice: product.unitPrice,
-          description: null,
-        };
-        return prisma.product.upsert({
-          where: { sku: product.sku },
-          create: { sku: product.sku, ...data },
-          update: data,
-        });
-      }),
-    );
-    if ((index / CHUNK_SIZE) % 10 === 0) {
-      console.log(`  … ${Math.min(index + CHUNK_SIZE, MARKET_PRODUCTS.length)}/${MARKET_PRODUCTS.length}`);
-    }
-  }
-  console.log(`✓ ${MARKET_PRODUCTS.length} قلم کالای بازار به کاتالوگ اضافه/بروزرسانی شد.`);
 
   if (process.env.SEED_DEMO === '1') {
     const admin = await prisma.user.findUnique({ where: { username } });
     if (admin) {
-      const demoCustomer = await prisma.customer.findFirst({ where: { mobile: '09120000000' } });
+      const demoCustomer = await prisma.customer.findFirst({ where: { name: 'مشتری نمونه' } });
       if (!demoCustomer) {
         await prisma.customer.create({
           data: {
             name: 'مشتری نمونه',
-            mobile: '09120000000',
             companyOrProject: 'پروژه نمایشی',
             customerType: 'COMPANY',
             city: 'تهران',

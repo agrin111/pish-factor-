@@ -3,7 +3,7 @@
  *
  * این فرایند چهار کار انجام می‌دهد:
  *   ۱) یک PostgreSQL همراه برنامه (embedded) را در پوشه داده کاربر اجرا می‌کند
- *      (و در صورت خطای دیتابیس روی سیستم کاربر، با فایل محلی ادامه می‌دهد).
+ *      (بدون بازگشت بی‌صدا به فایل محلی؛ فقط دادهٔ قدیمی فایل‌محور خوانده می‌شود).
  *   ۲) در اولین اجرا جدول‌ها را می‌سازد و حساب مدیر اولیه را ایجاد می‌کند.
  *   ۳) سرور Next.js را روی 127.0.0.1 اجرا و پنجره برنامه را باز می‌کند.
  *   ۴) در نسخه‌های نصب‌شده، به‌روزرسانی‌های جدید را به‌صورت خودکار از GitHub بررسی و نصب می‌کند.
@@ -16,7 +16,6 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { randomBytes, scryptSync } = require('node:crypto');
 const { AutoUpdater } = require('./auto-updater.cjs');
-const { ensureMarketCatalog } = require('./market-catalog.cjs');
 
 const GITHUB_RELEASES_URL = 'https://github.com/agrin111/pish-factor-/releases/latest';
 const isDev = !app.isPackaged;
@@ -28,9 +27,6 @@ const serverRoot = isDev
 const migrationsRoot = isDev
   ? path.join(projectRoot, 'prisma', 'migrations')
   : path.join(process.resourcesPath, 'app', 'prisma', 'migrations');
-const marketCatalogFile = isDev
-  ? path.join(projectRoot, 'data', 'market-catalog.json')
-  : path.join(process.resourcesPath, 'app', 'data', 'market-catalog.json');
 
 const ADMIN_USERNAME = process.env.PISHFACTOR_ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.PISHFACTOR_ADMIN_PASSWORD || 'Aghrin@1404';
@@ -323,7 +319,7 @@ async function logCategoryDiagnostics(client, log) {
 async function seedFirstRun(client) {
   await client.query(
     `INSERT INTO company_settings (id, "companyName", currency, "defaultVatRate", "defaultIncludeVat", "defaultValidDays", "numberPrefix", "updatedAt")
-     VALUES (1, 'شرکت آهن آگرین', 'TOMAN', 10, false, 7, 'AG', now())
+     VALUES (1, 'شرکت آهن آگرین', 'RIAL', 10, true, 7, '00g', now())
      ON CONFLICT (id) DO NOTHING`,
   );
 
@@ -411,12 +407,8 @@ async function startDatabase(config) {
     await applyMigrations(client);
     const createdAdmin = await seedFirstRun(client);
     log(createdAdmin ? 'حساب مدیر اولیه ساخته شد' : 'حساب مدیر از قبل وجود دارد');
-    try {
-      await ensureMarketCatalog(client, marketCatalogFile, log);
-    } catch (catalogError) {
-      // کاتالوگ نباید باز شدن برنامه را متوقف کند
-      log('بارگذاری کاتالوگ بازار ناموفق بود:', catalogError?.message || String(catalogError));
-    }
+    // کاتالوگ آماده کالا دیگر درج نمی‌شود (کالاهای موجود کاربر دست‌نخورده می‌مانند)؛
+    // کالاها هنگام صدور سند تایپ و خودکار در «حافظهٔ کالا» ذخیره می‌شوند.
     try {
       // فقط اگر حتی یک دسته هم ساخته نشد (مثلاً کاتالوگ در دسترس نبود)
       await ensureDefaultCategories(client);
@@ -477,8 +469,18 @@ async function startApp() {
 
   if (databaseUrl) {
     env.DATABASE_URL = databaseUrl;
+    delete env.PISHFACTOR_LOCAL_STORE;
   } else {
     delete env.DATABASE_URL;
+    // بدون PostgreSQL، ذخیرهٔ بی‌صدا در فایل محلی انجام نمی‌شود. فقط نصب‌هایی که از قبل
+    // داده‌شان در فایل محلی است (نسخه‌های قدیمی) برای دسترسی به همان داده با فایل ادامه می‌دهند.
+    if (fs.existsSync(localDbFile)) {
+      env.PISHFACTOR_LOCAL_STORE = '1';
+      log('هشدار: PostgreSQL در دسترس نیست؛ دادهٔ قبلی از فایل محلی خوانده می‌شود:', localDbFile);
+    } else {
+      delete env.PISHFACTOR_LOCAL_STORE;
+      log('خطا: PostgreSQL در دسترس نیست؛ برنامه پیام «اتصال به پایگاه داده برقرار نیست» را نشان می‌دهد.');
+    }
   }
 
   nextProcess = spawn(process.execPath, [serverEntry], {
@@ -496,7 +498,7 @@ async function startApp() {
   });
   nextProcess.on('exit', (code) => log('پروسه سرور بسته شد، کد:', code));
 
-  await waitForServer(`http://127.0.0.1:${appPort}/login`, nextProcess, () => recentStderr);
+  await waitForServer(`http://127.0.0.1:${appPort}/dashboard`, nextProcess, () => recentStderr);
   return `http://127.0.0.1:${appPort}`;
 }
 
@@ -623,6 +625,8 @@ function registerIpc() {
             silent: false,
             printBackground: true,
             pageSize,
+            // سند رسمی (پیش فاکتور / فاکتور فروش) افقی چاپ می‌شود
+            landscape: true,
           },
           (success, failureReason) => {
             if (success) {

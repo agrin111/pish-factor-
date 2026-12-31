@@ -1,322 +1,362 @@
+import { formatAmount, formatQty } from '@/lib/invoice-format';
 import {
-  amountInWords,
-  formatCurrency,
-  formatDocumentNumber,
-  formatNumber,
-  formatPersianText,
-  toPersianDigits,
-} from '@/lib/format';
-import { formatJalali } from '@/lib/jalali';
-import { STATUS_LABEL, UNIT_LABEL } from '@/lib/labels';
-import { resolveLetterhead } from '@/lib/settings';
-import type { CompanySettings, LetterheadType, QuotationStatus, UnitType } from '@prisma/client';
-
-export interface DocumentQuotation {
-  id: string;
-  number: string;
-  status: QuotationStatus;
-  issueDate: Date;
-  validUntil: Date;
-  validDays: number;
-  customerName: string;
-  customerMobile: string;
-  customerPhone?: string | null;
-  customerCompany: string | null;
-  customerNationalId?: string | null;
-  customerEconomicCode?: string | null;
-  customerCity?: string | null;
-  customerAddress: string | null;
-  currency: 'TOMAN' | 'RIAL';
-  includeVat: boolean;
-  vatRate: string;
-  itemsSubtotal: string;
-  transportCost: string;
-  discountAmount: string;
-  vatAmount: string;
-  grandTotal: string;
-  totalWeightKg?: string;
-  paymentTerms: string | null;
-  deliveryTerms: string | null;
-  notes: string | null;
-  letterheadType?: LetterheadType;
-  createdByName: string;
-  items: {
-    id: string;
-    rowIndex: number;
-    sku?: string | null;
-    productName: string;
-    specs: string | null;
-    size: string | null;
-    unit: UnitType;
-    quantity: string;
-    unitPrice: string;
-    lineTotal: string;
-  }[];
-}
+  cellDisplay,
+  totalDisplay,
+  type OfficialDocument,
+  type OfficialParty,
+} from '@/lib/official-document';
+import { COLUMN_WEIGHT, type ColumnKey } from '@/lib/doc-types';
+import { ContractingTable } from '@/components/contracting-table';
 
 interface Props {
-  quotation: DocumentQuotation;
-  company: CompanySettings;
+  doc: OfficialDocument;
+  /** هشدار ناقص بودن اطلاعات فروشنده (فقط روی صفحه، نه در چاپ) */
+  missingSellerInfo?: boolean;
+  /** برچسب نسخهٔ قبلی (برای نمایش فقط‌خواندنی) */
+  revisionLabel?: string;
 }
 
-export function InvoiceDocument({ quotation, company }: Props) {
-  const currency = quotation.currency === 'RIAL' ? 'ریال' : 'تومان';
-  const letterhead = resolveLetterhead(company, quotation.letterheadType ?? 'MAIN');
-  const isMisc = letterhead.type === 'MISC';
-  const missingInfo =
-    !isMisc &&
-    (!letterhead.phone ||
-      !letterhead.address ||
-      !letterhead.nationalId ||
-      !letterhead.economicCode ||
-      !letterhead.logoDataUrl);
+const FMT = { amount: formatAmount, qty: formatQty };
+const LTR_COLUMNS: ColumnKey[] = ['productCode', 'shipDate'];
+
+function PartyBlock({ title, party }: { title: string; party: OfficialParty }) {
+  const cell = (label: string, value: string, width: string) => (
+    <td style={{ width }}>
+      <span className="od-label">{label}</span> <span className="od-value">{value}</span>
+    </td>
+  );
+  return (
+    <table className="od-table od-party">
+      <tbody>
+        <tr>
+          <th colSpan={4} className="od-bar">
+            {title}
+          </th>
+        </tr>
+        <tr>
+          {cell('نام شخص حقیقی / حقوقی :', party.name, '42%')}
+          <td colSpan={2} style={{ width: '28%' }}>
+            <span className="od-label">کد اقتصادی :</span>{' '}
+            <span className="od-value" dir="ltr">
+              {party.economicCode}
+            </span>
+          </td>
+          <td style={{ width: '30%' }}>
+            <span className="od-label">شماره ثبت / شماره ملی :</span>{' '}
+            <span className="od-value">{party.nationalId}</span>
+          </td>
+        </tr>
+        <tr>
+          {cell('استان :', party.province, '21%')}
+          {cell('شهرستان :', party.county, '21%')}
+          <td style={{ width: '28%' }}>
+            <span className="od-label">کد پستی :</span>{' '}
+            <span className="od-value" dir="ltr">
+              {party.postalCode}
+            </span>
+          </td>
+          {cell('شهر :', party.city, '30%')}
+        </tr>
+        <tr>
+          <td colSpan={3}>
+            <span className="od-label">نشانی :</span> <span className="od-value">{party.address}</span>
+          </td>
+          <td>
+            <span className="od-label">شماره تلفن / نمابر :</span>{' '}
+            <span className="od-value" dir="ltr">
+              {party.phone}
+            </span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** سربرگ ساده (پیش فاکتور ساده، خدمات، صورت حساب، صورت وضعیت): نشانی شرکت و خریدار کوتاه */
+function SimpleParty({ doc }: { doc: OfficialDocument }) {
+  const { spec } = doc;
+  return (
+    <table className="od-table od-party">
+      <tbody>
+        <tr>
+          <td colSpan={3}>
+            <span className="od-value">{doc.seller.address}</span>
+          </td>
+          <td>
+            <span className="od-label">تلفن :</span>{' '}
+            <span className="od-value" dir="ltr">
+              {doc.seller.phone}
+            </span>
+          </td>
+        </tr>
+        {doc.sellerSubtitle ? (
+          <tr>
+            <td colSpan={4} className="od-center">
+              {doc.sellerSubtitle}
+            </td>
+          </tr>
+        ) : null}
+        <tr>
+          <th colSpan={4} className="od-bar">
+            {spec.partyTitle}
+          </th>
+        </tr>
+        <tr>
+          <td colSpan={3} style={{ width: '70%' }}>
+            <span className="od-label">{spec.partyNameLabel} :</span> <span className="od-value">{doc.buyer.name}</span>
+          </td>
+          <td style={{ width: '30%' }}>
+            <span className="od-label">تلفن :</span>{' '}
+            <span className="od-value" dir="ltr">
+              {doc.buyer.phone}
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <td colSpan={4}>
+            <span className="od-label">{spec.addressLabel} :</span> <span className="od-value">{doc.buyer.address}</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+function FormParty({ doc }: { doc: OfficialDocument }) {
+  if (!doc.buyer.name && !doc.buyer.address) return null;
+  return (
+    <table className="od-table od-party">
+      <tbody>
+        <tr>
+          <td style={{ width: '60%' }}>
+            <span className="od-label">{doc.spec.partyNameLabel} :</span> <span className="od-value">{doc.buyer.name}</span>
+          </td>
+          <td>
+            <span className="od-label">{doc.spec.addressLabel} :</span> <span className="od-value">{doc.buyer.address}</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** عرض ستون‌ها به درصد از وزن‌های نسبی */
+function columnWidths(keys: ColumnKey[]): Record<string, string> {
+  const total = keys.reduce((acc, key) => acc + COLUMN_WEIGHT[key], 0) || 1;
+  return Object.fromEntries(keys.map((key) => [key, `${((COLUMN_WEIGHT[key] / total) * 100).toFixed(2)}%`]));
+}
+
+/**
+ * نمای چاپی HTML همهٔ انواع سند؛ همان چیدمان PDF و برگه‌های قالب اکسل.
+ */
+export function InvoiceDocument({ doc, missingSellerInfo, revisionLabel }: Props) {
+  const { spec } = doc;
+  const columns = doc.columns;
+  const keys = columns.map((c) => c.key);
+  const widths = columnWidths(keys);
+  const showLineTotals = spec.priced && !spec.payments && spec.vatMode !== 'document';
+  const totalsCells = keys.map((key) => totalDisplay(doc, key, formatAmount));
+  const leading = totalsCells.findIndex((v) => v !== null);
+  const sellerStampIndex = spec.signatures.findIndex((label) => /فروشنده|پیمانکار/.test(label));
 
   return (
     <div className="space-y-3">
-      {missingInfo && (
+      {missingSellerInfo && spec.header === 'official' && (
         <div className="no-print alert alert-warning">
-          اطلاعات رسمی شرکت (لوگو، تلفن، نشانی، شناسه ملی یا کد اقتصادی) هنوز کامل نشده است. برای صدور
-          سند رسمی، بخش «تنظیمات شرکت» را تکمیل کنید.
+          اطلاعات رسمی فروشنده (کد اقتصادی، شماره ثبت/ملی، نشانی یا تلفن) هنوز کامل نشده است. بخش
+          «تنظیمات شرکت» را تکمیل کنید.
         </div>
       )}
+      {spec.bankDefault && !doc.bank && (
+        <div className="no-print alert alert-warning">
+          برای این نوع سند شمارهٔ شبا چاپ می‌شود اما هنوز حساب بانکی پیش‌فرضی در «تنظیمات ← حساب‌های بانکی»
+          ثبت نشده است.
+        </div>
+      )}
+      {revisionLabel && <div className="no-print alert alert-warning">{revisionLabel}</div>}
 
-      <div className="print-area card overflow-hidden p-5 text-[11px] leading-relaxed sm:p-7">
-        {/* سربرگ */}
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border-2 border-ink-900 p-4">
-          <div className="flex items-center gap-3">
-            {letterhead.logoDataUrl ? (
+      <div
+        className={`print-area official-doc card overflow-x-auto p-4 sm:p-6 ${
+          spec.orientation === 'portrait' ? 'od-portrait' : 'od-landscape'
+        }`}
+        data-doc-type={doc.docType}
+      >
+        <div className="od-header">
+          <div className="od-meta">
+            <div>
+              شماره سریال : <span dir="ltr">{doc.number}</span>
+            </div>
+            <div>
+              تاریخ : <span dir="ltr">{doc.dateLabel}</span>
+            </div>
+          </div>
+          <div className="od-title">
+            <div className="od-title-main">{doc.title}</div>
+            <div className="od-title-sub">{doc.seller.name}</div>
+          </div>
+          <div className="od-logo">
+            {doc.logoDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={letterhead.logoDataUrl}
-                alt="لوگوی شرکت"
-                className="h-12 w-12 rounded-lg object-contain"
-              />
-            ) : (
-              <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-accent-600 text-base font-extrabold text-white">
-                آا
-              </span>
-            )}
-            <div>
-              <div className="doc-print-title text-base font-extrabold">
-                {formatPersianText(letterhead.companyName)}
-              </div>
-              {letterhead.subtitle && (
-                <div className="muted doc-print-muted text-[10px]">
-                  {formatPersianText(letterhead.subtitle)}
-                </div>
-              )}
-              <div className="muted numeric doc-print-muted mt-0.5 text-[10px]">
-                {[
-                  letterhead.phone ? toPersianDigits(letterhead.phone) : null,
-                  letterhead.website,
-                ]
-                  .filter(Boolean)
-                  .join(' | ') || 'اطلاعات تماس ثبت نشده'}
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-0.5 border-line text-right sm:border-r sm:pr-5 print:border-r print:pr-5">
-            <div className="doc-print-subtitle text-sm font-bold">پیش‌فاکتور فروش کالا</div>
-            <div>
-              شماره:{' '}
-              <span className="numeric font-bold">
-                {formatDocumentNumber(quotation.number)}
-              </span>
-            </div>
-            <div className="numeric">تاریخ صدور: {formatJalali(quotation.issueDate)}</div>
-            <div className="numeric">
-              اعتبار تا: {formatJalali(quotation.validUntil)} ({formatNumber(quotation.validDays, 0)} روز)
-            </div>
-            <div className="doc-print-muted text-[10px] text-steel-600">
-              وضعیت: {STATUS_LABEL[quotation.status]}
-            </div>
+              <img src={doc.logoDataUrl} alt="لوگوی شرکت" />
+            ) : null}
           </div>
         </div>
 
-        {/* فروشنده و خریدار */}
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 print:grid-cols-2">
-          <div className="rounded-lg border border-line p-3">
-            <div className="mb-1.5 border-b border-line pb-1.5 font-bold">مشخصات فروشنده</div>
-            <div>نام شرکت / فروشنده: {formatPersianText(letterhead.companyName)}</div>
-            {(letterhead.nationalId || letterhead.economicCode || letterhead.registrationNo || !isMisc) && (
-              <div className="numeric">
-                شناسه ملی: {letterhead.nationalId ? toPersianDigits(letterhead.nationalId) : 'تنظیم نشده'} · کد اقتصادی:{' '}
-                {letterhead.economicCode ? toPersianDigits(letterhead.economicCode) : 'تنظیم نشده'}
-                {letterhead.registrationNo
-                  ? ` · شماره ثبت: ${toPersianDigits(letterhead.registrationNo)}`
-                  : ''}
-              </div>
-            )}
-            <div className="numeric">
-              تلفن:{' '}
-              {[letterhead.phone, letterhead.secondaryPhone]
-                .filter(Boolean)
-                .map((p) => toPersianDigits(p!))
-                .join(' · ') || 'تنظیم نشده'}
-              {letterhead.email ? ` · ایمیل: ${letterhead.email}` : ''}
-            </div>
-            <div>نشانی: {letterhead.address ? formatPersianText(letterhead.address) : 'تنظیم نشده'}</div>
-          </div>
+        {spec.header === 'official' && (
+          <>
+            <PartyBlock title="مشخصات فروشنده" party={doc.seller} />
+            <PartyBlock title={spec.partyTitle} party={doc.buyer} />
+          </>
+        )}
+        {spec.header === 'simple' && <SimpleParty doc={doc} />}
+        {spec.header === 'form' && <FormParty doc={doc} />}
 
-          <div className="rounded-lg border border-line p-3">
-            <div className="mb-1.5 border-b border-line pb-1.5 font-bold">مشخصات خریدار</div>
-            <div>نام مشتری: {formatPersianText(quotation.customerName)}</div>
-            {quotation.customerCompany && (
-              <div>شرکت / پروژه: {formatPersianText(quotation.customerCompany)}</div>
-            )}
-            <div className="numeric">
-              موبایل: <span dir="ltr">{toPersianDigits(quotation.customerMobile)}</span>
-              {quotation.customerPhone ? (
-                <>
-                  {' '}
-                  · تلفن دوم: <span dir="ltr">{toPersianDigits(quotation.customerPhone)}</span>
-                </>
-              ) : null}
-            </div>
-            {(quotation.customerNationalId || quotation.customerEconomicCode) && (
-              <div className="numeric">
-                {quotation.customerNationalId
-                  ? `شناسه / کد ملی: ${toPersianDigits(quotation.customerNationalId)}`
-                  : ''}
-                {quotation.customerNationalId && quotation.customerEconomicCode ? ' · ' : ''}
-                {quotation.customerEconomicCode
-                  ? `کد اقتصادی: ${toPersianDigits(quotation.customerEconomicCode)}`
-                  : ''}
-              </div>
-            )}
-            <div>
-              نشانی:{' '}
-              {[quotation.customerCity, quotation.customerAddress]
-                .filter(Boolean)
-                .map((part) => formatPersianText(part))
-                .join(' — ') || '—'}
-            </div>
-          </div>
-        </div>
-
-        {/* جدول کالاها */}
-        <div className="mt-3 overflow-hidden rounded-lg border border-ink-900">
-          <table className="w-full border-collapse text-[10px]">
+        {doc.contracting ? (
+          <ContractingTable data={doc.contracting} />
+        ) : (
+          <table className="od-table od-items">
             <thead>
-              <tr className="bg-surface-2">
-                <th className="border-l border-line print:border-steel-300 px-1.5 py-2 text-center">ردیف</th>
-                <th className="border-l border-line print:border-steel-300 px-1.5 py-2 text-right">نام کالا</th>
-                <th className="border-l border-line print:border-steel-300 px-1.5 py-2 text-right">مشخصات</th>
-                <th className="border-l border-line print:border-steel-300 px-1.5 py-2 text-center">سایز</th>
-                <th className="border-l border-line print:border-steel-300 px-1.5 py-2 text-center">واحد</th>
-                <th className="border-l border-line print:border-steel-300 px-1.5 py-2 text-left">مقدار</th>
-                <th className="border-l border-line print:border-steel-300 px-1.5 py-2 text-left">قیمت واحد</th>
-                <th className="px-1.5 py-2 text-left">مبلغ کل</th>
+              <tr>
+                <th colSpan={columns.length} className="od-bar">
+                  مشخصات کالا یا خدمات مورد معامله
+                </th>
+              </tr>
+              <tr>
+                {columns.map((col) => (
+                  <th key={col.key} className={`od-col-${col.key}`} style={{ width: widths[col.key] }}>
+                    {col.label}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {quotation.items.map((item) => (
-                <tr key={item.id} className="border-t border-line print:border-steel-300">
-                  <td className="border-l border-line print:border-steel-300 px-1.5 py-1.5 text-center numeric">
-                    {formatNumber(item.rowIndex, 0)}
+              {doc.rows.map((row) => (
+                <tr key={row.index} data-kind={row.kind}>
+                  {keys.map((key) => (
+                    <td
+                      key={key}
+                      className={key === 'description' || key === 'remark' ? 'od-desc' : 'od-num'}
+                      dir={LTR_COLUMNS.includes(key) || (key !== 'description' && key !== 'remark' && key !== 'unit') ? 'ltr' : undefined}
+                    >
+                      {cellDisplay(row, key, FMT)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              {showLineTotals && leading > 0 && (
+                <tr className="od-total">
+                  <td colSpan={leading} className="od-center">
+                    جمع کل
                   </td>
-                  <td className="border-l border-line print:border-steel-300 px-1.5 py-1.5 font-semibold">
-                    {formatPersianText(item.productName)}
-                    {item.sku && (
-                      <div className="muted numeric doc-print-foot mt-0.5 text-[9px] font-normal" dir="ltr">
-                        کد: {toPersianDigits(item.sku)}
-                      </div>
-                    )}
+                  {totalsCells.slice(leading).map((value, i) => (
+                    <td key={keys[leading + i]} className="od-num" dir="ltr">
+                      {value ?? ''}
+                    </td>
+                  ))}
+                </tr>
+              )}
+              {doc.summary.map((line) => (
+                <tr key={line.key} className={line.strong ? 'od-total' : undefined}>
+                  <td colSpan={columns.length - 1}>{line.label}</td>
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(line.amount)}
                   </td>
-                  <td className="border-l border-line print:border-steel-300 px-1.5 py-1.5 text-steel-600">
-                    {item.specs ? formatPersianText(item.specs) : '—'}
+                </tr>
+              ))}
+              {doc.adjustments.map((adj) => (
+                <tr key={adj.label}>
+                  <td colSpan={columns.length - 1}>
+                    {adj.label}
+                    {adj.amount < 0 ? ' (کسر می‌شود)' : ''}
                   </td>
-                  <td className="border-l border-line print:border-steel-300 px-1.5 py-1.5 text-center">
-                    {item.size ? formatPersianText(item.size) : '—'}
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(Math.abs(adj.amount))}
                   </td>
-                  <td className="border-l border-line print:border-steel-300 px-1.5 py-1.5 text-center">
-                    {UNIT_LABEL[item.unit]}
+                </tr>
+              ))}
+              {doc.adjustments.length > 0 && (
+                <tr className="od-total">
+                  <td colSpan={columns.length - 1}>مبلغ قابل پرداخت</td>
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(doc.grandTotal)}
                   </td>
-                  <td className="border-l border-line print:border-steel-300 px-1.5 py-1.5 text-left numeric">
-                    {formatNumber(item.quantity, 3)}
+                </tr>
+              )}
+              {spec.priced && (
+                <tr>
+                  <td colSpan={columns.length}>
+                    <div className="od-sale">
+                      {spec.saleTypeRow && (
+                        <>
+                          <strong>شرایط و نحوه فروش :</strong>
+                          <span className="od-check">{doc.saleType === 'CASH' ? '☑' : '☐'} نقدی</span>
+                          <span className="od-check">{doc.saleType === 'CREDIT' ? '☑' : '☐'} غیر نقدی</span>
+                        </>
+                      )}
+                      <span className="od-words">
+                        جمع کل به حروف : {doc.grandTotalInWords}
+                      </span>
+                    </div>
                   </td>
-                  <td className="border-l border-line print:border-steel-300 px-1.5 py-1.5 text-left numeric">
-                    {formatNumber(item.unitPrice, 0)}
+                </tr>
+              )}
+            </tfoot>
+          </table>
+        )}
+
+        {doc.payments.length > 0 && (
+          <table className="od-table od-payments">
+            <thead>
+              <tr>
+                <th colSpan={4} className="od-bar">
+                  واریزی‌ها
+                </th>
+              </tr>
+              <tr>
+                <th style={{ width: '8%' }}>ردیف</th>
+                <th style={{ width: '22%' }}>تاریخ</th>
+                <th style={{ width: '30%' }}>مبلغ ({doc.currencyLabel})</th>
+                <th>توضیحات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {doc.payments.map((p) => (
+                <tr key={p.index}>
+                  <td className="od-num">{p.index}</td>
+                  <td className="od-num" dir="ltr">
+                    {p.date}
                   </td>
-                  <td className="px-1.5 py-1.5 text-left font-bold numeric">
-                    {formatNumber(item.lineTotal, 0)}
+                  <td className="od-num" dir="ltr">
+                    {formatAmount(p.amount)}
                   </td>
+                  <td>{p.note}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        )}
 
-        {/* شرایط و مالی */}
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-12 print:grid-cols-12">
-          <div className="rounded-lg border border-line p-3 sm:col-span-7 print:col-span-7">
-            <div className="mb-1 font-bold">شرایط پرداخت، تحویل و توضیحات</div>
-            <div>شرایط پرداخت: {quotation.paymentTerms ? formatPersianText(quotation.paymentTerms) : '—'}</div>
-            <div>شرایط تحویل: {quotation.deliveryTerms ? formatPersianText(quotation.deliveryTerms) : '—'}</div>
-            {letterhead.bankInfo && <div>اطلاعات بانکی: {formatPersianText(letterhead.bankInfo)}</div>}
-            {quotation.notes && <div>توضیحات: {formatPersianText(quotation.notes)}</div>}
-          </div>
+        {doc.bankText && <div className="od-terms od-bank">{doc.bankText}</div>}
 
-          <div className="rounded-lg border border-ink-900 bg-surface-2/50 p-3 sm:col-span-5 print:col-span-5">
-            <div className="flex justify-between numeric">
-              <span className="muted">جمع کل کالاها</span>
-              <span>{formatNumber(quotation.itemsSubtotal, 0)}</span>
-            </div>
-            <div className="flex justify-between numeric">
-              <span className="muted">هزینه حمل</span>
-              <span>{formatNumber(quotation.transportCost, 0)}</span>
-            </div>
-            <div className="flex justify-between numeric">
-              <span className="muted">تخفیف</span>
-              <span className="text-danger">{formatNumber(quotation.discountAmount, 0)}</span>
-            </div>
-            <div className="flex justify-between numeric">
-              <span className="muted">
-                مالیات {quotation.includeVat ? `(${formatNumber(quotation.vatRate, 0)}٪)` : '(معاف)'}
-              </span>
-              <span>{formatNumber(quotation.vatAmount, 0)}</span>
-            </div>
-            {Number(quotation.totalWeightKg ?? 0) > 0 && (
-              <div className="flex justify-between numeric">
-                <span className="muted">وزن کل محموله</span>
-                <span>{formatNumber(quotation.totalWeightKg ?? 0, 2)} کیلوگرم</span>
-              </div>
-            )}
-            <div className="doc-print-total mt-1.5 flex items-center justify-between border-t-2 border-ink-900 pt-1.5 text-xs font-extrabold numeric">
-              <span>مبلغ نهایی</span>
-              <span>{formatCurrency(quotation.grandTotal, quotation.currency)}</span>
-            </div>
-            <p className="doc-print-muted mt-1 text-[10px] leading-relaxed">
-              به حروف: {amountInWords(quotation.grandTotal, quotation.currency)}
-            </p>
-          </div>
-        </div>
-
-        {company.disclaimerText && (
-          <div className="doc-print-muted mt-3 rounded-lg border border-line bg-surface-2/40 p-2.5 text-[10px] text-steel-600">
-            <span className="font-semibold">سلب مسئولیت و شرایط اعتبار: </span>
-            {formatPersianText(company.disclaimerText)}
+        {doc.termsLines.length > 0 && (
+          <div className="od-terms">
+            <strong>توضیحات :</strong> {doc.termsLines.join('   ')}
           </div>
         )}
 
-        <div className="mt-3 grid grid-cols-2 gap-6">
-          <div className="doc-print-sign flex h-24 flex-col justify-between rounded-lg border border-line p-3 text-center">
-            <div className="font-semibold">مهر و امضای فروشنده</div>
-            <div className="muted doc-print-muted text-[10px]">
-              صادرکننده: {formatPersianText(quotation.createdByName)}
+        <div className="od-sign" style={{ gridTemplateColumns: `repeat(${spec.signatures.length}, 1fr)` }}>
+          {spec.signatures.map((label, i) => (
+            <div key={label}>
+              <div>{label}</div>
+              {i === sellerStampIndex && doc.stampDataUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="od-stamp" src={doc.stampDataUrl} alt="مهر شرکت" />
+              ) : null}
             </div>
-          </div>
-          <div className="doc-print-sign flex h-24 flex-col justify-between rounded-lg border border-line p-3 text-center">
-            <div className="font-semibold">مهر و امضای خریدار</div>
-            <div className="muted doc-print-muted text-[10px]">تأیید مبالغ و شرایط پیش‌فاکتور</div>
-          </div>
-        </div>
-
-        <div className="muted doc-print-foot mt-3 border-t border-line pt-2 text-[9px]">
-          {formatPersianText(letterhead.companyName)}
-          {letterhead.phone ? ` — تلفن: ${toPersianDigits(letterhead.phone)}` : ''}
-          {letterhead.website ? ` — ${letterhead.website}` : ''} · واحد پول: {currency}
+          ))}
         </div>
       </div>
     </div>

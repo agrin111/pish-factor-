@@ -1,5 +1,6 @@
-import { prisma } from '@/lib/db';
 import { getClientIp, getSessionUser } from '@/lib/auth';
+import { loadQuotationForOutput, parseRevisionParam } from '@/lib/quotation-output';
+import { DOC_TYPE_LABEL } from '@/lib/labels';
 import { getCompanySettings } from '@/lib/settings';
 import { renderQuotationPdf } from '@/lib/pdf';
 import { buildInvoicePdfFileName } from '@/lib/pdf-filename';
@@ -19,28 +20,23 @@ export async function GET(
   const url = new URL(request.url);
   const paperSize = url.searchParams.get('paper') === 'A5' ? 'A5' : 'A4';
 
-  const quotation = await prisma.quotation.findUnique({
-    where: { id },
-    include: { items: { orderBy: { rowIndex: 'asc' } } },
-  });
-
-  if (!quotation) return new Response('پیش‌فاکتور یافت نشد.', { status: 404 });
-  if (user.role !== 'ADMIN' && quotation.createdById !== user.id) {
-    return new Response('دسترسی به این سند مجاز نیست.', { status: 403 });
-  }
+  const revisionNo = parseRevisionParam(url.searchParams.get('revision'));
+  const loaded = await loadQuotationForOutput(id, user, revisionNo);
+  if (!loaded.ok) return new Response(loaded.message, { status: loaded.status });
+  const { quotation } = loaded;
 
   const company = await getCompanySettings();
 
   try {
     const pdf = await renderQuotationPdf(quotation, company, { paperSize });
     const asciiNumber = quotation.number.replace(/[^A-Za-z0-9._-]/g, '_') || quotation.id;
-    const asciiFallback = `invoice-${asciiNumber}-${paperSize}.pdf`;
+    const asciiFallback = `invoice-${asciiNumber}${revisionNo ? `-r${revisionNo}` : ''}-${paperSize}.pdf`;
     const utf8FileName = buildInvoicePdfFileName({
       customerName: quotation.customerName,
       issueDate: quotation.issueDate,
       documentNumber: quotation.number,
       paperSize,
-    });
+    }).replace(/\.pdf$/, revisionNo ? ` - نسخه ${revisionNo}.pdf` : '.pdf');
 
     await logAudit({
       actorId: user.id,
@@ -48,7 +44,7 @@ export async function GET(
       action: 'QUOTATION_PDF',
       entityType: 'quotation',
       entityId: quotation.id,
-      summary: `دریافت PDF پیش‌فاکتور ${quotation.number} (${paperSize})`,
+      summary: `دریافت PDF ${DOC_TYPE_LABEL[quotation.docType]} ${quotation.number}${revisionNo ? ` (نسخهٔ قبلی ${revisionNo})` : ''} (${paperSize})`,
       ipAddress: await getClientIp(),
     });
 

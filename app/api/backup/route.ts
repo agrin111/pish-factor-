@@ -16,14 +16,14 @@ export async function GET() {
     return new Response('دسترسی غیرمجاز', { status: 403 });
   }
 
-  const [rawSettings, categories, products, customers, quotations, audits, users] =
+  const [rawSettings, categories, products, customers, quotations, audits, users, bankAccounts] =
     await Promise.all([
       prisma.companySettings.findUnique({ where: { id: 1 } }),
       prisma.productCategory.findMany(),
       prisma.product.findMany(),
       prisma.customer.findMany(),
       prisma.quotation.findMany({
-        include: { items: true, statusHistory: true },
+        include: { items: true, statusHistory: true, payments: true },
         orderBy: { createdAt: 'asc' },
       }),
       prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 500 }),
@@ -38,6 +38,7 @@ export async function GET() {
           createdAt: true,
         },
       }),
+      prisma.bankAccount.findMany(),
     ]);
 
   const settings = rawSettings
@@ -63,6 +64,7 @@ export async function GET() {
     products,
     customers,
     quotations,
+    bankAccounts,
     audits,
   };
 
@@ -78,7 +80,7 @@ export async function GET() {
   return new Response(JSON.stringify(payload, null, 2), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': `attachment; filename="pishfactor-backup-${formatJalali(new Date()).replace(/[^0-9۰-۹]/g, '')}.json"`,
+      'Content-Disposition': `attachment; filename="pishfactor-backup-${formatJalali(new Date()).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[^0-9]/g, '')}.json"`,
       'Cache-Control': 'no-store',
     },
   });

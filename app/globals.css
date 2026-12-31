@@ -2,59 +2,66 @@
 
 /* ------------------------------------------------------------------ tokens */
 /*
- * Design system — Aghrin PishFactor
- * سرمه‌ای/ذغالی (ink) · خاکستری فلزی (steel) · سفید/خاکستری روشن (surface)
- * نارنجی مسی صنعتی (accent) برای اقدام‌ها · سبز فقط برای وضعیت موفق
+ * Design system — Aghrin PishFactor (v2 «ساده، مدرن، فاخر»)
+ * سرمه‌ای عمیق (ink) رنگ اصلی و اقدام‌ها · خاکستری گرم (steel) برای متن ثانویه
+ * سطوح عاجی/خاکستری روشن (surface) · طلایی ملایم (accent) فقط برای تأکیدهای کوچک
+ * سبز/قرمز/کهربایی فقط برای وضعیت‌ها
  */
 @theme {
-  /* سرمه‌ای / ذغالی */
-  --color-ink-950: #0a1218;
-  --color-ink-900: #0f1a24;
-  --color-ink-800: #16232f;
-  --color-ink-700: #1e2e3c;
+  /* سرمه‌ای عمیق */
+  --color-ink-950: #0a1020;
+  --color-ink-900: #111a2e;
+  --color-ink-800: #1b2640;
+  --color-ink-700: #2a3654;
+  --color-ink-600: #3c4a6b;
+  --color-ink-100: #e8ebf2;
+  --color-ink-50: #f3f5f9;
 
-  /* خاکستری فلزی */
-  --color-steel-700: #35454f;
-  --color-steel-600: #4a5a66;
-  --color-steel-500: #5f6d78;
-  --color-steel-400: #94a2ac;
-  --color-steel-300: #b9c4cc;
-  --color-steel-200: #d4dde3;
+  /* خاکستری گرم برای متن و آیکن */
+  --color-steel-700: #3b4150;
+  --color-steel-600: #535a69;
+  --color-steel-500: #6f7584;
+  --color-steel-400: #9a9fab;
+  --color-steel-300: #c3c6cd;
+  --color-steel-200: #dcdee2;
 
   /* خطوط و سطوح */
-  --color-line: #dfe5ea;
-  --color-line-strong: #c7d1d9;
-  --color-surface: #f4f6f7;
-  --color-surface-2: #eaedf0;
+  --color-line: #e7e5df;
+  --color-line-strong: #d7d4cc;
+  --color-surface: #f7f6f3;
+  --color-surface-2: #efede8;
 
-  /* نارنجی مسی صنعتی — رنگ اقدام */
-  --color-accent-50: #fbf4ee;
-  --color-accent-100: #f4e3d5;
-  --color-accent-300: #e0b294;
-  --color-accent-400: #d69168;
-  --color-accent-500: #c2703a;
-  --color-accent-600: #a85d2c;
-  --color-accent-700: #8a4a22;
-  --color-accent-800: #743d1c;
+  /* طلایی ملایم — با احتیاط و فقط برای تأکید */
+  --color-accent-50: #fbf8f0;
+  --color-accent-100: #f3ebd6;
+  --color-accent-300: #dcc690;
+  --color-accent-400: #c9a960;
+  --color-accent-500: #b38f45;
+  --color-accent-600: #8d6d2e;
+  --color-accent-700: #725724;
+  --color-accent-800: #5a441c;
 
   /* وضعیت‌ها */
-  --color-success: #2f6b57;
-  --color-warning: #8f6612;
-  --color-danger: #b42318;
-  --color-info: #2a5f86;
+  --color-success: #2e6b55;
+  --color-warning: #8a6414;
+  --color-danger: #b0322a;
+  --color-info: #2f5a86;
 
   --font-sans: var(--font-vazirmatn), 'Vazirmatn', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --radius-card: 14px;
-  --radius-control: 9px;
+  --radius-card: 16px;
+  --radius-control: 10px;
+
+  --shadow-soft: 0 1px 2px rgba(17, 26, 46, 0.04), 0 4px 16px -8px rgba(17, 26, 46, 0.08);
+  --shadow-lift: 0 2px 4px rgba(17, 26, 46, 0.05), 0 18px 40px -18px rgba(17, 26, 46, 0.22);
 }
 
 /* سازگاری با نام‌های قدیمی توکن‌ها */
 @theme {
-  --color-navy: #0f1a24;
-  --color-navy-soft: #16232f;
-  --color-brand: #c2703a;
-  --color-brand-dark: #a85d2c;
+  --color-navy: #111a2e;
+  --color-navy-soft: #1b2640;
+  --color-brand: #111a2e;
+  --color-brand-dark: #0a1020;
 }
 
 @layer base {
@@ -69,16 +76,17 @@
     color: var(--color-ink-900);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    line-height: 1.7;
   }
   ::selection {
-    background: color-mix(in srgb, var(--color-accent-500) 22%, transparent);
+    background: color-mix(in srgb, var(--color-accent-400) 30%, transparent);
   }
   h1,
   h2,
   h3,
   h4 {
     font-weight: 700;
-    letter-spacing: -0.005em;
+    letter-spacing: -0.01em;
   }
   input,
   select,
@@ -86,8 +94,8 @@
   button {
     font-family: inherit;
   }
-  :where(a, button, [role='button'], input, select, textarea):focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--color-accent-500) 60%, transparent);
+  :where(a, button, [role='button'], input, select, textarea, summary):focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-ink-700) 55%, transparent);
     outline-offset: 2px;
   }
   * {
@@ -107,6 +115,10 @@
   *::-webkit-scrollbar-track {
     background: transparent;
   }
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--color-ink-900);
+  }
 }
 
 /* ------------------------------------------------------------- components */
@@ -114,42 +126,51 @@
   background: #fff;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-card);
-  box-shadow: 0 1px 2px rgba(15, 26, 36, 0.04);
+  box-shadow: var(--shadow-soft);
 }
 
 .card-pad {
-  padding: 1.25rem 1.4rem;
+  padding: 1.5rem 1.75rem;
 }
 
 .card-hover {
   transition:
-    box-shadow 0.18s ease,
-    border-color 0.18s ease;
+    box-shadow 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
 }
 .card-hover:hover {
   border-color: var(--color-line-strong);
-  box-shadow: 0 2px 4px rgba(15, 26, 36, 0.05);
+  box-shadow: var(--shadow-lift);
 }
 
 .card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.95rem 1.4rem;
+  padding: 1.1rem 1.75rem;
   border-bottom: 1px solid var(--color-line);
 }
 
 .card-title {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 700;
   color: var(--color-ink-900);
 }
 
 .card-desc {
   margin-top: 0.2rem;
-  font-size: 0.75rem;
-  line-height: 1.7;
+  font-size: 0.78rem;
+  line-height: 1.8;
+  color: var(--color-steel-500);
+}
+
+/* عنوان کوچک بالای بخش‌ها (eyebrow) */
+.eyebrow {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--color-steel-500);
 }
 
@@ -157,11 +178,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
+  min-height: 2.5rem;
   border-radius: var(--radius-control);
-  font-size: 0.8125rem;
+  font-size: 0.84rem;
   font-weight: 600;
-  padding: 0.55rem 1rem;
+  padding: 0.55rem 1.1rem;
   border: 1px solid transparent;
   cursor: pointer;
   transition:
@@ -170,27 +192,46 @@
     box-shadow 0.18s ease,
     color 0.15s ease;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .btn:disabled,
 .btn[aria-disabled='true'] {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
-/* اقدام اصلی — نارنجی مسی صنعتی */
-.btn-primary {
-  background-color: var(--color-accent-600);
+/* اقدام اصلی — سرمه‌ای عمیق */
+.btn-primary,
+.btn-ink,
+.btn-navy {
+  background-color: var(--color-ink-900);
   color: #fff;
-  border-color: var(--color-accent-700);
-  box-shadow: 0 1px 2px rgba(15, 26, 36, 0.08);
+  border-color: var(--color-ink-950);
+  box-shadow:
+    0 1px 2px rgba(10, 16, 32, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
-.btn-primary:hover:not(:disabled) {
-  background-color: var(--color-accent-700);
-  border-color: var(--color-accent-800);
+.btn-primary:hover:not(:disabled),
+.btn-ink:hover:not(:disabled),
+.btn-navy:hover:not(:disabled) {
+  background-color: var(--color-ink-800);
 }
-.btn-primary:active:not(:disabled) {
-  background-color: var(--color-accent-800);
+.btn-primary:active:not(:disabled),
+.btn-ink:active:not(:disabled),
+.btn-navy:active:not(:disabled) {
+  background-color: var(--color-ink-950);
+}
+
+/* اقدام ویژه با تأکید طلایی (فقط یک‌جا در هر صفحه) */
+.btn-gold {
+  background: linear-gradient(180deg, var(--color-accent-400), var(--color-accent-500));
+  color: var(--color-ink-950);
+  border-color: color-mix(in srgb, var(--color-accent-600) 60%, transparent);
+  box-shadow: 0 1px 2px rgba(10, 16, 32, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.btn-gold:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--color-accent-300), var(--color-accent-400));
 }
 
 .btn-secondary {
@@ -200,28 +241,17 @@
 }
 .btn-secondary:hover:not(:disabled) {
   background: var(--color-surface);
-  border-color: var(--color-steel-400);
-}
-
-.btn-ink,
-.btn-navy {
-  background-color: var(--color-ink-900);
-  color: #fff;
-  border-color: var(--color-ink-950);
-}
-.btn-ink:hover:not(:disabled),
-.btn-navy:hover:not(:disabled) {
-  background-color: var(--color-ink-800);
+  border-color: var(--color-steel-300);
 }
 
 .btn-danger {
   background: #fff;
-  border-color: #f0c4c8;
+  border-color: #efcfcb;
   color: var(--color-danger);
 }
 .btn-danger:hover:not(:disabled) {
-  background: #fdf3f3;
-  border-color: #e5aeb4;
+  background: #fcf3f2;
+  border-color: #e3b0aa;
 }
 
 .btn-ghost {
@@ -234,34 +264,142 @@
 }
 
 .btn-sm {
-  font-size: 0.75rem;
-  padding: 0.35rem 0.7rem;
+  min-height: 2rem;
+  font-size: 0.76rem;
+  padding: 0.3rem 0.7rem;
   border-radius: 8px;
+}
+
+.btn-icon {
+  min-height: 2rem;
+  width: 2rem;
+  padding: 0;
+  border-radius: 8px;
+}
+
+/* دکمهٔ «بیشتر» و منوی کشویی */
+.menu-panel {
+  min-width: 13rem;
+  background: #fff;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lift);
+  padding: 0.35rem;
+}
+.menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.6rem;
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--color-ink-900);
+  text-align: right;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--color-surface);
+  outline: none;
+}
+.menu-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.menu-item svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-steel-500);
+  flex: none;
+}
+.menu-item-danger {
+  color: var(--color-danger);
+}
+.menu-item-danger svg {
+  color: var(--color-danger);
+}
+.menu-sep {
+  height: 1px;
+  margin: 0.3rem 0.4rem;
+  background: var(--color-line);
+}
+.menu-label {
+  padding: 0.35rem 0.7rem 0.2rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--color-steel-400);
+}
+
+/* انتخاب‌گر دوگزینه‌ای (segmented) */
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-line);
+}
+.segmented > button,
+.segmented > label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 2.05rem;
+  padding: 0.25rem 0.9rem;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-steel-600);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+.segmented > [aria-pressed='true'],
+.segmented > [data-active='true'] {
+  background: #fff;
+  color: var(--color-ink-900);
+  box-shadow: 0 1px 2px rgba(17, 26, 46, 0.1);
 }
 
 .label {
   display: block;
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--color-steel-700);
-  margin-bottom: 0.35rem;
+  margin-bottom: 0.4rem;
 }
 
 .input,
 .select,
 .textarea {
   width: 100%;
+  min-height: 2.5rem;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-control);
   background: #fff;
-  padding: 0.52rem 0.72rem;
-  font-size: 0.8125rem;
+  padding: 0.5rem 0.8rem;
+  font-size: 0.86rem;
   color: var(--color-ink-900);
   outline: none;
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease,
     background-color 0.15s ease;
+}
+
+.textarea {
+  line-height: 1.9;
 }
 
 .input::placeholder,
@@ -278,8 +416,8 @@
 .input:focus,
 .select:focus,
 .textarea:focus {
-  border-color: var(--color-accent-500);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent-500) 18%, transparent);
+  border-color: var(--color-ink-700);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-ink-700) 12%, transparent);
 }
 
 .input:disabled,
@@ -295,64 +433,112 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 12%, transparent);
 }
 
+/* ورودی‌های فشرده داخل جدول اقلام */
+.input-cell {
+  width: 100%;
+  min-height: 2.35rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.84rem;
+  color: var(--color-ink-900);
+  outline: none;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.input-cell:hover {
+  background: var(--color-surface);
+}
+.input-cell:focus {
+  background: #fff;
+  border-color: var(--color-ink-700);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-ink-700) 10%, transparent);
+}
+.input-cell::placeholder {
+  color: var(--color-steel-300);
+}
+
 .field-error {
   color: var(--color-danger);
-  font-size: 0.7rem;
-  margin-top: 0.3rem;
+  font-size: 0.72rem;
+  margin-top: 0.35rem;
 }
 
 .field-hint {
   color: var(--color-steel-500);
-  font-size: 0.7rem;
-  margin-top: 0.3rem;
+  font-size: 0.72rem;
+  margin-top: 0.35rem;
+  line-height: 1.7;
+}
+
+/* کلید میانبر */
+kbd,
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.3rem;
+  padding: 0 0.3rem;
+  border-radius: 5px;
+  border: 1px solid var(--color-line-strong);
+  border-bottom-width: 2px;
+  background: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.65rem;
+  color: var(--color-steel-600);
+  direction: ltr;
 }
 
 /* پیام‌های درون‌صفحه‌ای */
 .alert {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
+  gap: 0.6rem;
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-control);
-  padding: 0.7rem 0.85rem;
-  font-size: 0.75rem;
-  line-height: 1.75;
+  border-radius: 12px;
+  padding: 0.8rem 1rem;
+  font-size: 0.8rem;
+  line-height: 1.8;
 }
 
 .alert-success {
-  border-color: #cfe3da;
-  background: #edf5f1;
+  border-color: #cfe2d9;
+  background: #f0f7f3;
   color: var(--color-success);
 }
 
 .alert-danger {
-  border-color: #f2d2d5;
-  background: #fdf2f2;
+  border-color: #f0d3cf;
+  background: #fcf3f2;
   color: var(--color-danger);
 }
 
 .alert-warning {
-  border-color: #f1e0b8;
-  background: #fdf6e9;
+  border-color: #eedfba;
+  background: #fcf7ea;
   color: #6b4b0d;
 }
 
 .alert-info {
-  border-color: #d3e3f5;
-  background: #eef4fb;
+  border-color: #d6e1ee;
+  background: #f1f5fa;
   color: var(--color-info);
 }
 
 /* شاخص آماری */
 .stat-tile {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 1.1rem 1.3rem;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1.25rem 1.4rem;
   background: #fff;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
 }
 
 .stat-icon {
@@ -360,8 +546,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 2.4rem;
-  height: 2.4rem;
+  width: 2.25rem;
+  height: 2.25rem;
   border-radius: 10px;
   background: var(--color-surface);
   border: 1px solid var(--color-line);
@@ -378,31 +564,38 @@
   border: 1px solid var(--color-line);
   border-radius: var(--radius-card);
   background: #fff;
+  box-shadow: var(--shadow-soft);
 }
 
 table.data {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.8125rem;
+  font-size: 0.84rem;
   min-width: 640px;
 }
 
 table.data thead th {
-  background: var(--color-surface-2);
-  color: var(--color-steel-700);
+  background: #fbfaf8;
+  color: var(--color-steel-500);
   font-weight: 600;
   text-align: right;
-  padding: 0.6rem 0.8rem;
+  padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--color-line);
   white-space: nowrap;
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   letter-spacing: 0.01em;
 }
 
 table.data tbody td {
-  padding: 0.65rem 0.8rem;
+  padding: 0.85rem 1rem;
   border-bottom: 1px solid var(--color-line);
   vertical-align: middle;
+}
+
+table.data tfoot td {
+  padding: 0.85rem 1rem;
+  background: #fbfaf8;
+  border-top: 1px solid var(--color-line);
 }
 
 table.data tbody tr:last-child td {
@@ -414,23 +607,34 @@ table.data tbody tr {
 }
 
 table.data tbody tr:hover {
-  background: var(--color-surface);
+  background: #fbfaf8;
 }
 
-table.data tbody tr:hover td:first-child {
-  box-shadow: inset -3px 0 0 var(--color-accent-500);
+table.data.data-compact tbody td {
+  padding: 0.3rem 0.4rem;
+}
+table.data.data-compact thead th {
+  padding: 0.65rem 0.6rem;
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.18rem 0.6rem;
+  gap: 0.35rem;
+  padding: 0.2rem 0.65rem;
   border-radius: 999px;
   font-size: 0.7rem;
   font-weight: 600;
   white-space: nowrap;
   border: 1px solid transparent;
+}
+.badge::before {
+  content: '';
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 99px;
+  background: currentColor;
+  opacity: 0.75;
 }
 
 .badge-gray {
@@ -439,28 +643,28 @@ table.data tbody tr:hover td:first-child {
   border-color: var(--color-line);
 }
 .badge-blue {
-  background: #eef4fb;
+  background: #f1f5fa;
   color: var(--color-info);
-  border-color: #d3e3f5;
+  border-color: #d6e1ee;
 }
 .badge-green {
-  background: #edf5f1;
+  background: #f0f7f3;
   color: var(--color-success);
-  border-color: #cfe3da;
+  border-color: #cfe2d9;
 }
 .badge-red {
-  background: #fdf2f2;
+  background: #fcf3f2;
   color: var(--color-danger);
-  border-color: #f2d2d5;
+  border-color: #f0d3cf;
 }
 .badge-amber {
-  background: #fdf6e9;
+  background: #fcf7ea;
   color: var(--color-warning);
-  border-color: #f1e0b8;
+  border-color: #eedfba;
 }
 .badge-accent {
   background: var(--color-accent-50);
-  color: var(--color-accent-800);
+  color: var(--color-accent-700);
   border-color: var(--color-accent-100);
 }
 
@@ -472,33 +676,79 @@ table.data tbody tr:hover td:first-child {
   font-variant-numeric: tabular-nums;
 }
 
+/* مبلغ برجسته */
+.amount-lg {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
 .section-title {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.9rem;
+  gap: 0.55rem;
+  font-size: 0.95rem;
   font-weight: 700;
   color: var(--color-ink-900);
 }
 .section-title::before {
   content: '';
-  width: 3px;
-  height: 1.05em;
+  width: 0.4rem;
+  height: 0.4rem;
   border-radius: 99px;
-  background: var(--color-accent-600);
+  background: var(--color-accent-500);
   flex: none;
 }
 
 .row-actions {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
-  flex-wrap: wrap;
+  gap: 0.3rem;
+  flex-wrap: nowrap;
 }
 
 .divider {
   height: 1px;
   background: var(--color-line);
+}
+
+/* بخش‌های جمع‌شونده «بیشتر» */
+details.disclosure > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-steel-600);
+  user-select: none;
+}
+details.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+details.disclosure > summary:hover {
+  color: var(--color-ink-900);
+}
+details.disclosure > summary .chev {
+  transition: transform 0.18s ease;
+}
+details.disclosure[open] > summary .chev {
+  transform: rotate(180deg);
+}
+
+/* نوار جمع چسبان ویرایشگر */
+.totals-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-inline: -0.25rem;
+  border: 1px solid color-mix(in srgb, var(--color-ink-950) 80%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--color-ink-900) 96%, transparent);
+  color: #fff;
+  box-shadow: 0 -8px 30px -12px rgba(10, 16, 32, 0.35);
+  backdrop-filter: blur(10px);
 }
 
 /* --------------------------------------------------------------- responsive */
@@ -527,16 +777,438 @@ table.data tbody tr:hover td:first-child {
   }
 }
 
+/*
+ * سند رسمی و ناحیهٔ چاپ رنگ‌های نسخهٔ قبلی را نگه می‌دارند تا ظاهر برگهٔ چاپی
+ * و پیش‌نمایش رسمی با تغییر پوستهٔ برنامه عوض نشود.
+ */
+.official-doc,
+.print-area,
+.letterhead-paper {
+  --color-ink-950: #0a1218;
+  --color-ink-900: #0f1a24;
+  --color-ink-800: #16232f;
+  --color-ink-700: #1e2e3c;
+  --color-steel-700: #35454f;
+  --color-steel-600: #4a5a66;
+  --color-steel-500: #5f6d78;
+  --color-steel-400: #94a2ac;
+  --color-steel-300: #b9c4cc;
+  --color-steel-200: #d4dde3;
+  --color-line: #dfe5ea;
+  --color-line-strong: #c7d1d9;
+  --color-surface: #f4f6f7;
+  --color-surface-2: #eaedf0;
+  --color-accent-50: #fbf4ee;
+  --color-accent-100: #f4e3d5;
+  --color-accent-300: #e0b294;
+  --color-accent-400: #d69168;
+  --color-accent-500: #c2703a;
+  --color-accent-600: #a85d2c;
+  --color-accent-700: #8a4a22;
+  --color-accent-800: #743d1c;
+  --color-success: #2f6b57;
+  --color-warning: #8f6612;
+  --color-danger: #b42318;
+  --color-info: #2a5f86;
+  --radius-card: 14px;
+  --radius-control: 9px;
+}
+
+/* --------------------------------------------- سند رسمی (پیش فاکتور / فاکتور فروش) */
+.official-doc {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--color-ink-900);
+  min-width: 960px;
+}
+
+.official-doc .od-header {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+  direction: ltr;
+}
+
+.official-doc .od-meta {
+  direction: rtl;
+  justify-self: start;
+  border: 1px solid var(--color-ink-900);
+  background: var(--color-surface);
+  padding: 6px 12px;
+  font-weight: 700;
+  font-size: 12px;
+  min-width: 200px;
+}
+
+.official-doc .od-title {
+  direction: rtl;
+  text-align: center;
+}
+
+.official-doc .od-title-main {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.official-doc .od-title-sub {
+  color: var(--color-steel-500);
+  font-size: 11px;
+}
+
+.official-doc .od-logo {
+  justify-self: end;
+  height: 60px;
+}
+
+.official-doc .od-logo img {
+  height: 60px;
+  max-width: 110px;
+  object-fit: contain;
+}
+
+.official-doc .od-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 4px;
+  table-layout: fixed;
+}
+
+.official-doc .od-table th,
+.official-doc .od-table td {
+  border: 1px solid var(--color-ink-900);
+  padding: 3px 6px;
+  vertical-align: middle;
+}
+
+.official-doc .od-bar {
+  background: var(--color-surface);
+  text-align: center;
+  font-weight: 700;
+}
+
+.official-doc .od-label {
+  color: var(--color-steel-500);
+}
+
+.official-doc .od-value {
+  font-weight: 600;
+}
+
+.official-doc .od-items thead th {
+  background: var(--color-surface);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.35;
+}
+
+.official-doc .od-col-index { width: 3.3%; }
+.official-doc .od-col-description { width: 27%; }
+.official-doc .od-col-quantity { width: 7%; }
+.official-doc .od-col-unit { width: 6.5%; }
+.official-doc .od-col-unitPrice { width: 9.3%; }
+.official-doc .od-col-lineTotal { width: 10.5%; }
+.official-doc .od-col-lineDiscount { width: 7.8%; }
+.official-doc .od-col-afterDiscount { width: 10.5%; }
+.official-doc .od-col-lineVat { width: 8.8%; }
+.official-doc .od-col-lineGrandTotal { width: 9.3%; }
+
+.official-doc .od-num,
+.official-doc .od-center {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.official-doc .od-desc {
+  font-weight: 600;
+}
+
+.official-doc .od-total td {
+  background: var(--color-surface);
+  font-weight: 800;
+}
+
+.official-doc .od-sale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+
+.official-doc .od-check {
+  font-size: 12px;
+}
+
+.official-doc .od-words {
+  margin-inline-start: auto;
+}
+
+.official-doc .od-terms {
+  border: 1px solid var(--color-ink-900);
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  line-height: 1.8;
+}
+
+.official-doc .od-sign {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--color-ink-900);
+}
+
+.official-doc .od-sign > div {
+  min-height: 70px;
+  padding: 6px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.official-doc .od-sign > div + div {
+  border-inline-start: 1px solid var(--color-ink-900);
+}
+
+.official-doc.od-portrait {
+  min-width: 720px;
+  max-width: 900px;
+  margin-inline: auto;
+}
+
+.official-doc .od-sign > div {
+  position: relative;
+}
+
+.official-doc .od-stamp {
+  display: block;
+  margin: 4px auto 0;
+  max-height: 70px;
+  max-width: 120px;
+  object-fit: contain;
+}
+
+.official-doc .od-bank {
+  font-weight: 600;
+}
+
+.official-doc .od-items tbody tr[data-kind='FREIGHT'] td,
+.official-doc .od-items tbody tr[data-kind='WEIGHBRIDGE'] td,
+.official-doc .od-items tbody tr[data-kind='LOADING'] td {
+  background: var(--color-surface);
+}
+
 /* -------------------------------------------------------------------- print */
+/* ------------------------------------------------------------------ quick search */
+.quick-search {
+  align-items: center;
+  gap: 8px;
+  width: min(360px, 32vw);
+  height: 38px;
+  padding-inline: 12px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-surface) 55%, #fff);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.quick-search:focus-within {
+  border-color: var(--color-ink-700);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-ink-700) 14%, transparent);
+}
+.quick-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  color: var(--color-ink-900);
+  outline: none;
+}
+.quick-search input::placeholder {
+  color: var(--color-steel-400);
+}
+.quick-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ dark theme */
+/*
+ * حالت تیره فقط توکن‌ها و چند سطح ثابت را بازنویسی می‌کند.
+ * سند رسمی، سربرگ و چاپ همیشه روشن می‌مانند (توکن‌های خودشان را دارند).
+ */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-ink-950: #f5f6f9;
+  --color-ink-900: #e9ecf2;
+  --color-ink-800: #d5dae4;
+  --color-ink-700: #b6bdcc;
+  --color-ink-600: #97a0b4;
+  --color-ink-100: #242d45;
+  --color-ink-50: #1a2134;
+
+  --color-steel-700: #c9cdd6;
+  --color-steel-600: #adb2bf;
+  --color-steel-500: #8f95a3;
+  --color-steel-400: #6f7585;
+  --color-steel-300: #4d5365;
+  --color-steel-200: #363c4c;
+
+  --color-line: #262d3e;
+  --color-line-strong: #353d51;
+  --color-surface: #0f1320;
+  --color-surface-2: #1b2132;
+
+  --color-accent-50: #26211a;
+  --color-accent-100: #352d1c;
+  --color-accent-300: #8f7440;
+  --color-accent-400: #c9a960;
+  --color-accent-500: #d4b06a;
+  --color-accent-600: #dcbb78;
+  --color-accent-700: #e6c98d;
+  --color-accent-800: #efd9a8;
+
+  --color-success: #6cc196;
+  --color-warning: #e0ac5c;
+  --color-danger: #ec8a83;
+  --color-info: #8db4e0;
+
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 16px -8px rgba(0, 0, 0, 0.5);
+  --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.4), 0 18px 40px -18px rgba(0, 0, 0, 0.75);
+  --dark-card: #161b2a;
+  --dark-card-2: #1b2131;
+  --dark-fill: #34497c;
+  --dark-fill-hover: #3f5690;
+}
+
+/* نوار کناری و نوار جمع همیشه تیره‌اند؛ متن روشن آن‌ها با توکن‌های روشن ساخته شده است. */
+:root[data-theme='dark'] :is(.sidebar-panel, .totals-bar) {
+  --color-steel-700: #3b4150;
+  --color-steel-600: #535a69;
+  --color-steel-500: #6f7584;
+  --color-steel-400: #9a9fab;
+  --color-steel-300: #c3c6cd;
+  --color-steel-200: #dcdee2;
+  --color-accent-300: #dcc690;
+  --color-accent-400: #c9a960;
+  --color-accent-500: #b38f45;
+}
+:root[data-theme='dark'] .sidebar-panel.bg-ink-950 {
+  background-color: #0a0d16;
+  border-inline-start: 1px solid #1c2232;
+}
+:root[data-theme='dark'] .totals-bar {
+  border-color: #2e3a5a;
+  background: color-mix(in srgb, #1d2640 96%, transparent);
+}
+:root[data-theme='dark'] .totals-bar :is(.text-ink-900, .text-ink-950) {
+  color: #fff;
+}
+
+:root[data-theme='dark'] body {
+  background-color: var(--color-surface);
+}
+
+:root[data-theme='dark'] :is(.card, .stat-tile, .table-wrap, .menu-panel, .btn-secondary, .btn-danger, .input, .select, .textarea, .input-cell:focus, kbd, .kbd, .segmented > [aria-pressed='true'], .segmented > [data-active='true']):not(:is(.official-doc, .letterhead-paper, .print-area) *):not(.official-doc, .letterhead-paper) {
+  background-color: var(--dark-card);
+}
+:root[data-theme='dark'] :is(.input, .select, .textarea):not(:is(.official-doc, .letterhead-paper) *) {
+  background-color: var(--dark-card-2);
+}
+:root[data-theme='dark'] .bg-white:not(.logo-plate):not(:is(.official-doc, .letterhead-paper, .print-area) *) {
+  background-color: var(--dark-card);
+}
+:root[data-theme='dark'] .bg-white\/70 {
+  background-color: color-mix(in srgb, var(--dark-card) 70%, transparent);
+}
+:root[data-theme='dark'] .bg-white\/95 {
+  background-color: color-mix(in srgb, var(--dark-card) 95%, transparent);
+}
+:root[data-theme='dark'] .quick-search {
+  background: var(--dark-card);
+}
+
+:root[data-theme='dark'] :is(table.data thead th, table.data tfoot td, table.data tbody tr:hover):not(:is(.official-doc, .letterhead-paper) *) {
+  background: var(--dark-card-2);
+}
+
+:root[data-theme='dark'] :is(.btn-primary, .btn-navy) {
+  background-color: var(--dark-fill);
+  border-color: var(--dark-fill-hover);
+  color: #fff;
+}
+:root[data-theme='dark'] :is(.btn-primary, .btn-navy):hover:not(:disabled) {
+  background-color: var(--dark-fill-hover);
+}
+:root[data-theme='dark'] :is(.bg-ink-900, .bg-ink-950):not(.sidebar-panel) {
+  background-color: var(--dark-fill);
+}
+:root[data-theme='dark'] :is(.bg-ink-950\/50, .bg-ink-950\/60) {
+  background-color: rgba(3, 5, 10, 0.62);
+}
+
+:root[data-theme='dark'] .btn-danger:hover:not(:disabled) {
+  background: #2e1b1b;
+  border-color: #5a2c2a;
+}
+:root[data-theme='dark'] .alert-success {
+  border-color: #23493a;
+  background: #13241d;
+}
+:root[data-theme='dark'] .alert-danger {
+  border-color: #5a2c2a;
+  background: #2a1717;
+}
+:root[data-theme='dark'] .alert-warning {
+  border-color: #5a4721;
+  background: #2a2215;
+  color: #e9c98c;
+}
+:root[data-theme='dark'] .alert-info {
+  border-color: #2b4261;
+  background: #152031;
+}
+:root[data-theme='dark'] .badge-blue {
+  background: #1b2a40;
+  border-color: #2b4261;
+}
+:root[data-theme='dark'] .badge-green {
+  background: #142a20;
+  border-color: #23493a;
+}
+:root[data-theme='dark'] .badge-red {
+  background: #2e1b1b;
+  border-color: #5a2c2a;
+}
+:root[data-theme='dark'] .badge-amber {
+  background: #2c2416;
+  border-color: #5a4721;
+}
+
+:root[data-theme='dark'] select.select:not(:is(.official-doc, .letterhead-paper) *),
+:root[data-theme='dark'] select.input-cell {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23adb2bf' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: left 12px center;
+  padding-left: 32px;
+}
+
+/* سند رسمی و سربرگ در حالت تیره هم روی کاغذ سفید دیده می‌شوند. */
+:root[data-theme='dark'] :is(.official-doc, .letterhead-paper) {
+  color-scheme: light;
+  background: #fff;
+  color: #0f1a24;
+}
+
 @media print {
   /*
    * حذف سربرگ و فوتر خودکار مرورگر (تاریخ، عنوان، آدرس صفحه و شماره صفحه)
    * در مرورگرهای کروم/اج/فایرفاکس/سافاری و Electron با margin: 0 روی @page
    * همراه با غیرفعال‌سازی جعبه‌های حاشیه استاندارد CSS Paged Media؛
-   * حاشیه استاندارد برگه به‌صورت ثابت (12mm برای A4 و 8mm برای A5) روی ناحیه چاپ اعمال می‌شود.
+   * حاشیه استاندارد برگه به‌صورت ثابت (8mm برای A4 افقی و 6mm برای A5 افقی) روی ناحیه چاپ اعمال می‌شود.
    */
   @page {
-    size: A4 portrait;
+    size: A4 landscape;
     margin: 0;
 
     @top-left-corner { content: none !important; display: none !important; }
@@ -558,7 +1230,7 @@ table.data tbody tr:hover td:first-child {
   }
 
   @page a4 {
-    size: A4 portrait;
+    size: A4 landscape;
     margin: 0;
 
     @top-left-corner { content: none !important; display: none !important; }
@@ -574,7 +1246,7 @@ table.data tbody tr:hover td:first-child {
   }
 
   @page a5 {
-    size: A5 portrait;
+    size: A5 landscape;
     margin: 0;
 
     @top-left-corner { content: none !important; display: none !important; }
@@ -595,8 +1267,8 @@ table.data tbody tr:hover td:first-child {
     background-image: none !important;
     margin: 0 !important;
     padding: 0 !important;
-    width: 210mm !important;
-    max-width: 210mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     min-height: 0 !important;
     height: auto !important;
     font-size: 10pt !important;
@@ -618,9 +1290,9 @@ table.data tbody tr:hover td:first-child {
     border: none !important;
     border-radius: 0 !important;
     margin: 0 !important;
-    padding: 12mm !important;
-    width: 210mm !important;
-    max-width: 210mm !important;
+    padding: 8mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     overflow: visible !important;
     font-size: 10pt !important;
     line-height: 1.6 !important;
@@ -686,11 +1358,11 @@ table.data tbody tr:hover td:first-child {
     height: 23mm !important;
   }
 
-  /* استاندارد ثابت برگه A4 (210×297mm با حاشیه ثابت 12mm) */
+  /* برگه A4 افقی (297×210mm با حاشیه ثابت 8mm) — مثل برگهٔ «پیش فاکتور رسمی» */
   html[data-paper-size='A4'],
   html[data-paper-size='A4'] body {
-    width: 210mm !important;
-    max-width: 210mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     margin: 0 !important;
     padding: 0 !important;
     font-size: 10pt !important;
@@ -699,19 +1371,19 @@ table.data tbody tr:hover td:first-child {
 
   html[data-paper-size='A4'] .print-area {
     page: a4;
-    width: 210mm !important;
-    max-width: 210mm !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
     margin: 0 !important;
-    padding: 12mm !important;
+    padding: 8mm !important;
     font-size: 10pt !important;
     line-height: 1.6 !important;
   }
 
-  /* استاندارد ثابت برگه A5 (148×210mm با حاشیه ثابت 8mm) */
+  /* برگه A5 افقی (210×148mm با حاشیه ثابت 6mm) */
   html[data-paper-size='A5'],
   html[data-paper-size='A5'] body {
-    width: 148mm !important;
-    max-width: 148mm !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
     margin: 0 !important;
     padding: 0 !important;
     font-size: 8.5pt !important;
@@ -720,10 +1392,10 @@ table.data tbody tr:hover td:first-child {
 
   html[data-paper-size='A5'] .print-area {
     page: a5;
-    width: 148mm !important;
-    max-width: 148mm !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
     margin: 0 !important;
-    padding: 8mm !important;
+    padding: 6mm !important;
     font-size: 8.5pt !important;
     line-height: 1.48 !important;
   }
@@ -826,4 +1498,30 @@ table.data tbody tr:hover td:first-child {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+
+  .print-area.official-doc {
+    overflow: visible !important;
+    min-width: 0 !important;
+  }
+
+  .official-doc .od-table th,
+  .official-doc .od-table td {
+    padding: 2.5pt 4pt !important;
+  }
+
+  html[data-paper-size='A5'] .official-doc {
+    font-size: 7pt !important;
+  }
+
+  /* برگه‌های عمودی قالب (پیش فاکتور ساده، خدمات، صورت حساب، صورت وضعیت، فرم تحویل) */
+  @page portrait-sheet {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  .print-area.official-doc.od-portrait {
+    page: portrait-sheet;
+    max-width: none !important;
+  }
 }
+

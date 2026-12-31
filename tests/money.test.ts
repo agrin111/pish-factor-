@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Prisma } from '@prisma/client';
 import { computeTotals, dec, roundMoney } from '@/lib/money';
+import { computeClientTotals } from '@/lib/invoice-math';
 import {
   formatDocumentNumber,
   formatNumber,
@@ -31,7 +32,67 @@ describe('محاسبات مالی پیش‌فاکتور', () => {
     expect(totals.itemCount).toBe(2);
   });
 
-  it('فرمول نهایی: جمع کالاها + حمل + مالیات − تخفیف', () => {
+  it('مالیات هر ردیف روی مبلغ پس از تخفیف همان ردیف محاسبه می‌شود', () => {
+    const totals = computeTotals({
+      items: [{ quantity: 10, unitPrice: 100_000, lineDiscount: 300_000 }],
+      includeVat: true,
+      vatRate: 10,
+      transportCost: 0,
+      discountAmount: 0,
+    });
+
+    // 1,000,000 − 300,000 = 700,000 → مالیات 10% = 70,000
+    expect(num(totals.lines[0].afterDiscount)).toBe(700_000);
+    expect(num(totals.lines[0].lineVat)).toBe(70_000);
+    expect(num(totals.lines[0].lineGrandTotal)).toBe(770_000);
+    expect(num(totals.itemsDiscount)).toBe(300_000);
+    expect(num(totals.vatAmount)).toBe(70_000);
+    expect(num(totals.grandTotal)).toBe(770_000);
+  });
+
+  it('جمع کل همیشه همهٔ ردیف‌ها (از جمله ردیف آخر) را شامل می‌شود', () => {
+    // نمونهٔ ساختگی با همان الگوی خطای اکسل (ردیف آخر از SUM جا مانده بود)
+    const totals = computeTotals({
+      items: [
+        { quantity: 700, unitPrice: 1_000_000 },
+        { quantity: 600, unitPrice: 1_000_000 },
+        { quantity: 200, unitPrice: 1_000_000 },
+      ],
+      includeVat: true,
+      vatRate: 10,
+      transportCost: 0,
+      discountAmount: 0,
+    });
+    expect(num(totals.itemsSubtotal)).toBe(1_500_000_000);
+    expect(num(totals.vatAmount)).toBe(150_000_000);
+    expect(num(totals.grandTotal)).toBe(1_650_000_000);
+  });
+
+  it('مقدار اعشاری (مثل 113.5) دقیق محاسبه می‌شود', () => {
+    const totals = computeTotals({
+      items: [{ quantity: '113.5', unitPrice: 2_000_000 }],
+      includeVat: true,
+      vatRate: 10,
+      transportCost: 0,
+      discountAmount: 0,
+    });
+    expect(num(totals.lines[0].lineTotal)).toBe(227_000_000);
+    expect(num(totals.grandTotal)).toBe(249_700_000);
+  });
+
+  it('تخفیف ردیف بیشتر از مبلغ کل ردیف نمی‌شود', () => {
+    const totals = computeTotals({
+      items: [{ quantity: 1, unitPrice: 100, lineDiscount: 500 }],
+      includeVat: true,
+      vatRate: 10,
+      transportCost: 0,
+      discountAmount: 0,
+    });
+    expect(num(totals.lines[0].lineDiscount)).toBe(100);
+    expect(num(totals.grandTotal)).toBe(0);
+  });
+
+  it('هزینه حمل و تخفیف کلی (خارج از فرم رسمی) فقط جمع نهایی را تغییر می‌دهند', () => {
     const totals = computeTotals({
       items: [{ quantity: 10, unitPrice: 100_000 }],
       includeVat: true,
@@ -39,10 +100,21 @@ describe('محاسبات مالی پیش‌فاکتور', () => {
       transportCost: 500_000,
       discountAmount: 300_000,
     });
+    expect(num(totals.vatAmount)).toBe(100_000);
+    expect(num(totals.grandTotal)).toBe(1_100_000 + 500_000 - 300_000);
+  });
 
-    // 1,000,000 − 300,000 = 700,000 → مالیات 10% = 70,000
-    expect(num(totals.vatAmount)).toBe(70_000);
-    expect(num(totals.grandTotal)).toBe(1_000_000 + 500_000 + 70_000 - 300_000);
+  it('محاسبهٔ سمت کاربر با محاسبهٔ سرور یکسان است', () => {
+    const items = [
+      { quantity: 113.5, unitPrice: 2_050_000, lineDiscount: 12_345 },
+      { quantity: 4937, unitPrice: 1_920_000, lineDiscount: 0 },
+      { quantity: 16, unitPrice: 100_000, lineDiscount: 0 },
+    ];
+    const server = computeTotals({ items, includeVat: true, vatRate: 10, transportCost: 0, discountAmount: 0 });
+    const client = computeClientTotals({ items, includeVat: true, vatRate: 10 });
+    expect(client.grandTotal).toBe(num(server.grandTotal));
+    expect(client.vatAmount).toBe(num(server.vatAmount));
+    expect(client.itemsDiscount).toBe(num(server.itemsDiscount));
   });
 
   it('مالیات غیرفعال است مگر اعمال شود', () => {

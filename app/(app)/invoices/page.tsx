@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { FileText, Plus } from 'lucide-react';
+import { FileSpreadsheet, FileText, Plus } from 'lucide-react';
 import type { Prisma, QuotationStatus } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
@@ -11,7 +11,7 @@ import {
   toPersianDigits,
 } from '@/lib/format';
 import { formatJalali, parseJalaliInput } from '@/lib/jalali';
-import { STATUS_BADGE, STATUS_LABEL, STATUSES } from '@/lib/labels';
+import { DOC_TYPE_LABEL, STATUS_BADGE, STATUS_LABEL, STATUSES } from '@/lib/labels';
 import { effectiveStatus, statusWhere } from '@/lib/quotation-status';
 import { InvoiceActions } from '@/components/invoice-actions';
 import { getCompanySettings } from '@/lib/settings';
@@ -114,10 +114,16 @@ export default async function InvoicesPage({
             : 'پیش‌فاکتورهای صادرشده توسط شما'
         }
         actions={
-          <Link href="/invoices/new" className="btn btn-primary">
-            <Plus className="h-4 w-4" />
-            صدور پیش‌فاکتور جدید
-          </Link>
+          <>
+            <Link href="/invoices/import" className="btn btn-secondary">
+              <FileSpreadsheet className="h-4 w-4" />
+              ورود از اکسل
+            </Link>
+            <Link href="/invoices/new" className="btn btn-primary">
+              <Plus className="h-4 w-4" />
+              صدور پیش‌فاکتور جدید
+            </Link>
+          </>
         }
       />
 
@@ -241,15 +247,20 @@ export default async function InvoicesPage({
                       >
                         {formatDocumentNumber(row.number)}
                       </Link>
+                      {row.docType !== 'PROFORMA' && (
+                        <div className="muted text-[11px]">{DOC_TYPE_LABEL[row.docType]}</div>
+                      )}
                     </td>
                     <td>
                       <div className="font-medium">{formatPersianText(row.customerName)}</div>
                       {row.customerCompany && (
                         <div className="muted text-[11px]">{formatPersianText(row.customerCompany)}</div>
                       )}
-                      <div className="muted numeric text-[11px]" dir="ltr">
-                        {toPersianDigits(row.customerMobile)}
-                      </div>
+                      {row.customerMobile ? (
+                        <div className="muted numeric text-[11px]" dir="ltr">
+                          {toPersianDigits(row.customerMobile)}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="numeric">{formatJalali(row.issueDate)}</td>
                     <td className="numeric">{formatJalali(row.validUntil)}</td>

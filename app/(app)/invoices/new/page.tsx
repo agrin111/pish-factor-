@@ -1,87 +1,38 @@
-import { prisma } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { getCompanySettings } from '@/lib/settings';
 import { InvoiceEditor } from '@/components/invoice-editor';
-import { ensureProductCategories } from '@/lib/product-categories';
+import { editorDefaults, loadEditorLists } from '@/lib/editor-data';
+import { getDocumentNumberPreviews } from '@/lib/numbering';
+import { DOC_TYPE_KEYS, type DocTypeKey } from '@/lib/doc-types';
 
 export const dynamic = 'force-dynamic';
 
-export default async function NewInvoicePage() {
+export default async function NewInvoicePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ type?: string }>;
+}) {
   await requireUser();
-  await ensureProductCategories();
+  const { type } = await searchParams;
   const company = await getCompanySettings();
-
-  const [customers, products, categories, quotedItems] = await Promise.all([
-    prisma.customer.findMany({
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        name: true,
-        mobile: true,
-        secondaryPhone: true,
-        companyOrProject: true,
-        nationalId: true,
-        economicCode: true,
-        city: true,
-        address: true,
-      },
-    }),
-    prisma.product.findMany({
-      where: { isActive: true },
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        sku: true,
-        name: true,
-        categoryId: true,
-        factory: true,
-        specs: true,
-        size: true,
-        thickness: true,
-        length: true,
-        unit: true,
-        unitPrice: true,
-        weightPerUnitKg: true,
-      },
-    }),
-    prisma.productCategory.findMany({
-      orderBy: { sortOrder: 'asc' },
-      select: { id: true, name: true, sortOrder: true },
-    }),
-    // تعداد استفادهٔ هر کالا در پیش‌فاکتورها: مبنای فهرست «پرتقاضا» در انتخاب‌گر
-    prisma.quotationItem.findMany({ select: { productId: true } }),
+  const [{ customers, productMemory, bankAccounts }, previews] = await Promise.all([
+    loadEditorLists(),
+    getDocumentNumberPreviews(company),
   ]);
-
-  const categoryById = new Map(categories.map((category) => [category.id, category]));
-  const usageByProduct = new Map<string, number>();
-  for (const item of quotedItems) {
-    if (!item.productId) continue;
-    usageByProduct.set(item.productId, (usageByProduct.get(item.productId) ?? 0) + 1);
-  }
+  const initialDocType = DOC_TYPE_KEYS.includes(type as DocTypeKey) ? (type as DocTypeKey) : undefined;
+  const numberPreviews = Object.fromEntries(
+    Object.entries(previews).map(([key, value]) => [key, value.preview]),
+  ) as Record<DocTypeKey, string>;
 
   return (
     <InvoiceEditor
       customers={customers}
-      products={products.map((product) => {
-        const category = product.categoryId ? categoryById.get(product.categoryId) : undefined;
-        return {
-          ...product,
-          unitPrice: product.unitPrice.toString(),
-          weightPerUnitKg: product.weightPerUnitKg.toString(),
-          categoryName: category?.name ?? null,
-          categorySortOrder: category?.sortOrder ?? null,
-          usageCount: usageByProduct.get(product.id) ?? 0,
-        };
-      })}
-      defaults={{
-        currency: company.currency,
-        includeVat: company.defaultIncludeVat,
-        vatRate: company.defaultVatRate.toString(),
-        validDays: company.defaultValidDays,
-        paymentTerms: company.defaultPaymentTerms,
-        deliveryTerms: company.defaultDeliveryTerms,
-        notes: company.defaultNotes,
-      }}
+      productMemory={productMemory}
+      bankAccounts={bankAccounts}
+      nextNumberPreview={numberPreviews.PROFORMA}
+      numberPreviews={numberPreviews}
+      initialDocType={initialDocType}
+      defaults={editorDefaults(company)}
     />
   );
 }

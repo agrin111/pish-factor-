@@ -31,8 +31,8 @@ export function applyPrintPaperSize(paperSize: PaperSize) {
     '@bottom-right { content: none !important; display: none !important; } ' +
     '@bottom-right-corner { content: none !important; display: none !important; }';
   styleEl.textContent =
-    `@page { size: ${paperSize} portrait; margin: 0; ${clearMarginBoxes} } ` +
-    `@page ${paperSize.toLowerCase()} { size: ${paperSize} portrait; margin: 0; ${clearMarginBoxes} }`;
+    `@page { size: ${paperSize} landscape; margin: 0; ${clearMarginBoxes} } ` +
+    `@page ${paperSize.toLowerCase()} { size: ${paperSize} landscape; margin: 0; ${clearMarginBoxes} }`;
 }
 
 export async function printCurrentDocument(

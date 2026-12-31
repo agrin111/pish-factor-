@@ -18,6 +18,10 @@ export interface ResolvedLetterhead {
   email: string | null;
   website: string | null;
   address: string | null;
+  province: string | null;
+  county: string | null;
+  city: string | null;
+  postalCode: string | null;
   nationalId: string | null;
   economicCode: string | null;
   registrationNo: string | null;
@@ -39,6 +43,10 @@ export function resolveLetterhead(
       email: company.miscEmail ?? null,
       website: company.miscWebsite ?? null,
       address: company.miscAddress ?? null,
+      province: null,
+      county: null,
+      city: null,
+      postalCode: null,
       nationalId: company.miscNationalId ?? null,
       economicCode: company.miscEconomicCode ?? null,
       registrationNo: company.miscRegistrationNo ?? null,
@@ -56,6 +64,10 @@ export function resolveLetterhead(
     email: company.email ?? null,
     website: company.website ?? null,
     address: company.address ?? null,
+    province: company.province ?? null,
+    county: company.county ?? null,
+    city: company.city ?? null,
+    postalCode: company.postalCode ?? null,
     nationalId: company.nationalId ?? null,
     economicCode: company.economicCode ?? null,
     registrationNo: company.registrationNo ?? null,
